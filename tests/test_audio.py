@@ -5,7 +5,12 @@ import wave
 import imageio_ffmpeg
 import pytest
 
-from app.audio import AudioConversionError, convert_to_wav, split_audio
+from app.audio import (
+    AudioConversionError,
+    convert_to_wav,
+    split_audio,
+    transcribe_chunks,
+)
 
 
 SAMPLE_RATE = 1_000
@@ -109,3 +114,26 @@ def test_invalid_audio_is_rejected(tmp_path: Path) -> None:
 
     with pytest.raises(AudioConversionError):
         convert_to_wav(invalid_file, tmp_path / "output.wav")
+
+
+def test_each_chunk_is_transcribed_in_order(tmp_path: Path) -> None:
+    input_path = tmp_path / "input.wav"
+    chunk_dir = tmp_path / "chunks"
+    create_silent_wav(input_path, 6.0)
+    chunks = split_audio(input_path, chunk_dir)
+    visited_paths: list[Path] = []
+
+    def fake_transcriber(chunk_path: Path) -> str:
+        visited_paths.append(chunk_path)
+        return f"Text from {chunk_path.stem}"
+
+    transcribe_chunks(chunks, chunk_dir, transcriber=fake_transcriber)
+
+    assert visited_paths == [
+        chunk_dir / "chunk_000.wav",
+        chunk_dir / "chunk_001.wav",
+    ]
+    assert [chunk["text"] for chunk in chunks] == [
+        "Text from chunk_000",
+        "Text from chunk_001",
+    ]

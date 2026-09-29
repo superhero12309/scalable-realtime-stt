@@ -6,13 +6,14 @@
     <title>Audio Chunker</title>
   </head>
   <body>
-    <h1>Audio Chunker</h1>
+    <h1>Audio Chunk Transcriber</h1>
     <form action="/upload" method="post" enctype="multipart/form-data">
       <label for="file">Choose an audio file:</label>
       <input id="file" name="file" type="file" required>
-      <button type="submit">Upload</button>
+      <button type="submit">Upload and transcribe</button>
     </form>
     <p>Common formats such as MP3, WAV, M4A, AAC, FLAC, OGG, OPUS, and WMA are supported.</p>
+    <p>The first transcription may take longer while the local Whisper model downloads and loads.</p>
 
     {% if error %}
       <p role="alert">{{ error }}</p>
@@ -29,6 +30,9 @@
         <dd>{{ chunks|length }}</dd>
       </dl>
 
+      <h3>Full transcript</h3>
+      <p>{{ full_transcript or "No speech detected." }}</p>
+
       <table>
         <thead>
           <tr>
@@ -37,6 +41,7 @@
             <th>End time</th>
             <th>Duration</th>
             <th>Filename</th>
+            <th>Transcript</th>
           </tr>
         </thead>
         <tbody>
@@ -51,6 +56,7 @@
                   {{ chunk.filename }}
                 </a>
               </td>
+              <td>{{ chunk.text or "No speech detected." }}</td>
             </tr>
           {% endfor %}
         </tbody>

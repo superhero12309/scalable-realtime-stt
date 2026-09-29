@@ -6,7 +6,13 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from app.audio import AudioConversionError, convert_to_wav, split_audio
+from app.audio import (
+    AudioConversionError,
+    TranscriptionError,
+    convert_to_wav,
+    split_audio,
+    transcribe_chunks,
+)
 
 
 app = FastAPI(title="Scalable Concurrent Real-Time Speech-to-Text")
@@ -45,12 +51,13 @@ async def upload_audio(request: Request, file: UploadFile | None = File(default=
     stored_filename = f"{upload_id}_{original_filename}"
     destination = UPLOAD_DIR / stored_filename
     normalized_audio = UPLOAD_DIR / f"{upload_id}_normalized.wav"
+    chunk_dir = CHUNK_DIR / upload_id
     destination.write_bytes(await file.read())
     await file.close()
 
     try:
         convert_to_wav(destination, normalized_audio)
-        chunks = split_audio(normalized_audio, CHUNK_DIR / upload_id)
+        chunks = split_audio(normalized_audio, chunk_dir)
     except (AudioConversionError, EOFError, ValueError, wave.Error):
         return templates.TemplateResponse(
             request=request,
@@ -61,6 +68,16 @@ async def upload_audio(request: Request, file: UploadFile | None = File(default=
     finally:
         normalized_audio.unlink(missing_ok=True)
 
+    try:
+        transcribe_chunks(chunks, chunk_dir)
+    except TranscriptionError:
+        return templates.TemplateResponse(
+            request=request,
+            name="index.html",
+            context={"error": "The audio was split, but speech recognition failed."},
+            status_code=500,
+        )
+
     return templates.TemplateResponse(
         request=request,
         name="index.html",
@@ -69,6 +86,9 @@ async def upload_audio(request: Request, file: UploadFile | None = File(default=
             "uploaded_filename": original_filename,
             "original_duration": chunks[-1]["end_time"] if chunks else 0.0,
             "chunks": chunks,
+            "full_transcript": " ".join(
+                str(chunk["text"]) for chunk in chunks if chunk["text"]
+            ),
             "upload_id": upload_id,
         },
     )

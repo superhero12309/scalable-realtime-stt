@@ -1,14 +1,22 @@
 """Convert uploaded audio and split it into consecutive WAV chunks."""
 
+from functools import lru_cache
+import os
 from pathlib import Path
 import subprocess
+from typing import Callable
 import wave
 
+from faster_whisper import WhisperModel
 import imageio_ffmpeg
 
 
 class AudioConversionError(ValueError):
     """Raised when an uploaded file cannot be decoded as audio."""
+
+
+class TranscriptionError(RuntimeError):
+    """Raised when speech recognition cannot process an audio chunk."""
 
 
 def convert_to_wav(input_path: str | Path, output_path: str | Path) -> Path:
@@ -98,4 +106,37 @@ def split_audio(
             )
             chunk_id += 1
 
+    return chunks
+
+
+@lru_cache(maxsize=1)
+def get_whisper_model() -> WhisperModel:
+    """Load and cache one CPU Whisper model for the application."""
+    model_size = os.getenv("STT_MODEL_SIZE", "small")
+    return WhisperModel(model_size, device="cpu", compute_type="int8")
+
+
+def transcribe_audio(audio_path: str | Path) -> str:
+    """Transcribe one audio file and return its text."""
+    try:
+        segments, _ = get_whisper_model().transcribe(
+            str(audio_path),
+            beam_size=5,
+            condition_on_previous_text=False,
+        )
+        return " ".join(segment.text.strip() for segment in segments).strip()
+    except Exception as error:
+        raise TranscriptionError("Speech recognition failed.") from error
+
+
+def transcribe_chunks(
+    chunks: list[dict[str, int | float | str]],
+    chunk_dir: str | Path,
+    transcriber: Callable[[Path], str] = transcribe_audio,
+) -> list[dict[str, int | float | str]]:
+    """Add a text transcript to every chunk in order."""
+    chunk_dir = Path(chunk_dir)
+    for chunk in chunks:
+        chunk_path = chunk_dir / str(chunk["filename"])
+        chunk["text"] = transcriber(chunk_path)
     return chunks
