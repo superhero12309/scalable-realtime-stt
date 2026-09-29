@@ -7,6 +7,18 @@
   </head>
   <body>
     <h1>Audio Chunker</h1>
+    <form action="/upload" method="post" enctype="multipart/form-data">
+      <label for="file">Choose a WAV file:</label>
+      <input id="file" name="file" type="file" accept="audio/wav,.wav" required>
+      <button type="submit">Upload</button>
+    </form>
+
+    {% if error %}
+      <p role="alert">{{ error }}</p>
+    {% endif %}
+
+    {% if uploaded_filename %}
+      <p>Uploaded {{ uploaded_filename }} successfully.</p>
+    {% endif %}
   </body>
 </html>
-
