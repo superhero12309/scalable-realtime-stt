@@ -10,6 +10,22 @@ and the final chunk may be shorter than 5 seconds.
 - Python 3.10 or newer
 - An audio file to try, such as MP3, WAV, M4A, AAC, FLAC, OGG, OPUS, or WMA
 
+## Project structure
+
+```text
+app/
+    __init__.py       Marks the application as a Python package
+    main.py           Defines the web pages, upload flow, and download route
+    audio.py          Converts audio and splits it into WAV chunks
+templates/
+    index.html        Contains the upload page and chunk results table
+tests/
+    test_audio.py     Tests conversion, chunk timing, and zero overlap
+uploads/              Stores original uploaded files (ignored by Git)
+chunks/               Stores generated WAV chunks (ignored by Git)
+requirements.txt      Lists the Python packages to install
+```
+
 ## Set up the project
 
 Open a terminal in this project directory. Create a virtual environment:

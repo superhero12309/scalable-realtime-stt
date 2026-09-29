@@ -6,8 +6,7 @@ from fastapi import FastAPI, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.templating import Jinja2Templates
 
-from app.audio.chunker import split_audio
-from app.audio.converter import AudioConversionError, convert_to_wav
+from app.audio import AudioConversionError, convert_to_wav, split_audio
 
 
 app = FastAPI(title="Scalable Concurrent Real-Time Speech-to-Text")
