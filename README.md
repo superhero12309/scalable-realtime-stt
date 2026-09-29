@@ -59,6 +59,7 @@ separate subdirectory under `chunks/` for each upload. These generated audio
 files are ignored by Git. Audio decoding is provided by the FFmpeg executable
 included with `imageio-ffmpeg`, so no separate FFmpeg installation is needed.
 Exact format support depends on the codecs included in that FFmpeg build.
+All generated chunks are saved as WAV files for consistent playback and download.
 
 ## Run the tests
 
