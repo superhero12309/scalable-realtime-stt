@@ -18,7 +18,42 @@
     {% endif %}
 
     {% if uploaded_filename %}
-      <p>Uploaded {{ uploaded_filename }} successfully.</p>
+      <h2>Chunk results</h2>
+      <dl>
+        <dt>Original filename</dt>
+        <dd>{{ uploaded_filename }}</dd>
+        <dt>Original duration</dt>
+        <dd>{{ "%.3f"|format(original_duration) }} seconds</dd>
+        <dt>Number of chunks</dt>
+        <dd>{{ chunks|length }}</dd>
+      </dl>
+
+      <table>
+        <thead>
+          <tr>
+            <th>Chunk ID</th>
+            <th>Start time</th>
+            <th>End time</th>
+            <th>Duration</th>
+            <th>Filename</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for chunk in chunks %}
+            <tr>
+              <td>{{ chunk.chunk_id }}</td>
+              <td>{{ "%.3f"|format(chunk.start_time) }} s</td>
+              <td>{{ "%.3f"|format(chunk.end_time) }} s</td>
+              <td>{{ "%.3f"|format(chunk.duration) }} s</td>
+              <td>
+                <a href="/chunks/{{ upload_id }}/{{ chunk.filename }}" download>
+                  {{ chunk.filename }}
+                </a>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
     {% endif %}
   </body>
 </html>

@@ -2,8 +2,8 @@ from pathlib import Path
 from uuid import uuid4
 import wave
 
-from fastapi import FastAPI, File, Request, UploadFile
-from fastapi.responses import HTMLResponse
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, HTMLResponse
 from fastapi.templating import Jinja2Templates
 
 from app.audio.chunker import split_audio
@@ -26,7 +26,7 @@ def index(request: Request):
     return templates.TemplateResponse(
         request=request,
         name="index.html",
-        context={"error": None, "uploaded_filename": None},
+        context={"error": None},
     )
 
 
@@ -36,7 +36,7 @@ async def upload_audio(request: Request, file: UploadFile | None = File(default=
         return templates.TemplateResponse(
             request=request,
             name="index.html",
-            context={"error": "Please choose a WAV file.", "uploaded_filename": None},
+            context={"error": "Please choose a WAV file."},
             status_code=400,
         )
 
@@ -45,7 +45,7 @@ async def upload_audio(request: Request, file: UploadFile | None = File(default=
         return templates.TemplateResponse(
             request=request,
             name="index.html",
-            context={"error": "Only WAV files are supported.", "uploaded_filename": None},
+            context={"error": "Only WAV files are supported."},
             status_code=400,
         )
 
@@ -61,7 +61,7 @@ async def upload_audio(request: Request, file: UploadFile | None = File(default=
         return templates.TemplateResponse(
             request=request,
             name="index.html",
-            context={"error": "The uploaded file is not a valid WAV file.", "uploaded_filename": None},
+            context={"error": "The uploaded file is not a valid WAV file."},
             status_code=400,
         )
 
@@ -71,9 +71,28 @@ async def upload_audio(request: Request, file: UploadFile | None = File(default=
         context={
             "error": None,
             "uploaded_filename": original_filename,
+            "original_duration": chunks[-1]["end_time"] if chunks else 0.0,
             "chunks": chunks,
+            "upload_id": upload_id,
         },
     )
+
+
+@app.get("/chunks/{upload_id}/{filename}", response_class=FileResponse)
+def download_chunk(upload_id: str, filename: str):
+    if (
+        len(upload_id) != 32
+        or not all(character in "0123456789abcdef" for character in upload_id)
+        or not filename.startswith("chunk_")
+        or not filename.endswith(".wav")
+    ):
+        raise HTTPException(status_code=404, detail="Chunk not found")
+
+    chunk_path = CHUNK_DIR / upload_id / filename
+    if not chunk_path.is_file():
+        raise HTTPException(status_code=404, detail="Chunk not found")
+
+    return FileResponse(chunk_path, media_type="audio/wav", filename=filename)
 
 
 @app.get("/health")
