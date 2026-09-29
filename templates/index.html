@@ -8,10 +8,11 @@
   <body>
     <h1>Audio Chunker</h1>
     <form action="/upload" method="post" enctype="multipart/form-data">
-      <label for="file">Choose a WAV file:</label>
-      <input id="file" name="file" type="file" accept="audio/wav,.wav" required>
+      <label for="file">Choose an audio file:</label>
+      <input id="file" name="file" type="file" required>
       <button type="submit">Upload</button>
     </form>
+    <p>Common formats such as MP3, WAV, M4A, AAC, FLAC, OGG, OPUS, and WMA are supported.</p>
 
     {% if error %}
       <p role="alert">{{ error }}</p>

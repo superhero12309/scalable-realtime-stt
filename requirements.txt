@@ -1,4 +1,5 @@
 fastapi
+imageio-ffmpeg
 jinja2
 python-multipart
 pytest

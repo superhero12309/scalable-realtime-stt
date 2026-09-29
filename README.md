@@ -1,13 +1,14 @@
 # Scalable Concurrent Real-Time Speech-to-Text
 
-This first project phase is a small local web app that accepts a WAV audio file,
-splits it into consecutive 5-second chunks, and displays the chunk details. The
-chunks do not overlap, and the final chunk may be shorter than 5 seconds.
+This first project phase is a small local web app that accepts common audio
+formats, converts the upload to WAV internally, splits it into consecutive
+5-second WAV chunks, and displays the chunk details. The chunks do not overlap,
+and the final chunk may be shorter than 5 seconds.
 
 ## Requirements
 
 - Python 3.10 or newer
-- A WAV audio file to try
+- An audio file to try, such as MP3, WAV, M4A, AAC, FLAC, OGG, OPUS, or WMA
 
 ## Set up the project
 
@@ -46,8 +47,8 @@ http://127.0.0.1:8000
 
 ## Upload and inspect audio
 
-1. Select **Choose a WAV file**.
-2. Choose a `.wav` file from your computer.
+1. Select **Choose an audio file**.
+2. Choose an audio file from your computer.
 3. Select **Upload**.
 4. Inspect the original filename, audio duration, number of chunks, and the
    start time, end time, duration, and filename of each chunk.
@@ -55,7 +56,9 @@ http://127.0.0.1:8000
 
 Uploaded files are saved under `uploads/`. Generated chunks are saved in a
 separate subdirectory under `chunks/` for each upload. These generated audio
-files are ignored by Git.
+files are ignored by Git. Audio decoding is provided by the FFmpeg executable
+included with `imageio-ffmpeg`, so no separate FFmpeg installation is needed.
+Exact format support depends on the codecs included in that FFmpeg build.
 
 ## Run the tests
 
