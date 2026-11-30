@@ -1,0 +1,174 @@
+"""Phase 0: real NeMo RNN-T file inference and environment diagnostics."""
+
+from __future__ import annotations
+
+import argparse
+import importlib.metadata
+import json
+import math
+from pathlib import Path
+import platform
+import sys
+import tempfile
+import time
+from typing import Any
+
+DEFAULT_MODEL = "nvidia/stt_en_fastconformer_hybrid_large_streaming_multi"
+SAMPLE_RATE = 16_000
+
+
+def check_environment() -> dict[str, Any]:
+    """Report installed versions without requiring NeMo to import successfully."""
+    report: dict[str, Any] = {
+        "platform": platform.platform(),
+        "python": platform.python_version(),
+        "executable": sys.executable,
+    }
+    for package in ("torch", "torchaudio", "nemo_toolkit", "numpy", "scipy", "soundfile"):
+        try:
+            report[package] = importlib.metadata.version(package)
+        except importlib.metadata.PackageNotFoundError:
+            report[package] = None
+    try:
+        import torch
+
+        report["torch_cuda"] = torch.version.cuda
+        report["cuda_available"] = torch.cuda.is_available()
+        if report["cuda_available"]:
+            report["gpu"] = torch.cuda.get_device_name(0)
+            report["gpu_total_mib"] = torch.cuda.get_device_properties(0).total_memory / 2**20
+    except (ImportError, OSError, RuntimeError) as error:
+        report["torch_error"] = str(error)
+    return report
+
+
+def load_audio(path: Path) -> tuple[Any, float]:
+    """Read supported audio, average channels, and resample once to 16 kHz."""
+    import numpy as np
+    from scipy.signal import resample_poly
+    import soundfile as sf
+
+    audio, sample_rate = sf.read(path, dtype="float32", always_2d=True)
+    if audio.shape[0] == 0:
+        raise ValueError("Audio file is empty.")
+    if not np.isfinite(audio).all():
+        raise ValueError("Audio contains NaN or infinite samples.")
+    duration = audio.shape[0] / sample_rate
+    mono = audio.mean(axis=1)
+    if sample_rate != SAMPLE_RATE:
+        divisor = math.gcd(sample_rate, SAMPLE_RATE)
+        mono = resample_poly(mono, SAMPLE_RATE // divisor, sample_rate // divisor)
+    return np.ascontiguousarray(mono, dtype=np.float32), duration
+
+
+class FileTranscriber:
+    """Own one shared model; this file API does not implement live streaming."""
+
+    def __init__(self, checkpoint: str = DEFAULT_MODEL, device: str = "auto") -> None:
+        import torch
+        from nemo.collections.asr.models import ASRModel
+
+        if device == "auto":
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+        if device == "cuda" and not torch.cuda.is_available():
+            raise RuntimeError("CUDA is unavailable to this Python. Run --check-env first.")
+        self.device = torch.device(device)
+        self.checkpoint = checkpoint
+        self.model = ASRModel.from_pretrained(model_name=checkpoint, map_location=self.device)
+        self.model = self.model.to(self.device).eval()
+        # Hybrid checkpoints also expose CTC. Select RNN-T explicitly.
+        self.model.change_decoding_strategy(decoder_type="rnnt")
+        if int(self.model.cfg.preprocessor.sample_rate) != SAMPLE_RATE:
+            raise ValueError("This application requires a checkpoint with 16 kHz input.")
+
+    def _synchronize(self) -> None:
+        """CUDA kernels are asynchronous; synchronize for honest wall-clock timing."""
+        if self.device.type == "cuda":
+            import torch
+
+            torch.cuda.synchronize(self.device)
+
+    def transcribe(self, path: Path, warmup: bool = False) -> dict[str, Any]:
+        """Measure file inference, excluding model loading and audio conversion."""
+        import torch
+        import soundfile as sf
+
+        audio, duration = load_audio(path)
+        # A temporary normalized WAV uses the documented file API and is removed
+        # on every exit, including inference failures. FLOAT avoids requantization.
+        with tempfile.TemporaryDirectory(prefix="nemo-stt-") as directory:
+            normalized = Path(directory) / "input.wav"
+            sf.write(normalized, audio, SAMPLE_RATE, subtype="FLOAT")
+            with torch.inference_mode():
+                if warmup:
+                    self.model.transcribe(audio=[str(normalized)], batch_size=1, verbose=False)
+                self._synchronize()
+                if self.device.type == "cuda":
+                    torch.cuda.reset_peak_memory_stats(self.device)
+                started = time.perf_counter()
+                outputs = self.model.transcribe(
+                    audio=[str(normalized)], batch_size=1, return_hypotheses=True, verbose=False
+                )
+                self._synchronize()
+                elapsed = time.perf_counter() - started
+        # Fail loudly if a future NeMo version changes the return contract.
+        if not isinstance(outputs, list) or len(outputs) != 1:
+            raise RuntimeError(f"Unexpected NeMo transcription output: {type(outputs).__name__}")
+        transcript = outputs[0].text
+        if not isinstance(transcript, str):
+            raise RuntimeError("NeMo did not return a decoded text hypothesis.")
+        result: dict[str, Any] = {
+            "input": str(path.resolve()),
+            "model": self.checkpoint,
+            "decoder": "rnnt",
+            "device": str(self.device),
+            "audio_duration_s": duration,
+            "inference_time_s": elapsed,
+            "rtf": elapsed / duration,
+            "transcript": transcript,
+            "warmup": warmup,
+            "timing_scope": "transcribe wall time; excludes model load and audio conversion",
+        }
+        if self.device.type == "cuda":
+            result["peak_allocated_mib"] = torch.cuda.max_memory_allocated(self.device) / 2**20
+            result["peak_reserved_mib"] = torch.cuda.max_memory_reserved(self.device) / 2**20
+        return result
+
+
+def main() -> int:
+    """Run diagnostics or transcribe a single local recording."""
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("audio", type=Path, nargs="?", help="Local WAV/FLAC or libsndfile-supported file")
+    parser.add_argument("--check-env", action="store_true")
+    parser.add_argument("--model", default=DEFAULT_MODEL)
+    parser.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto")
+    parser.add_argument("--warmup", action="store_true", help="Run one unmeasured pass before timing")
+    parser.add_argument("--output", type=Path, help="Write measured results and environment as JSON")
+    args = parser.parse_args()
+    if args.check_env:
+        print(json.dumps(check_environment(), indent=2, ensure_ascii=False))
+        return 0
+    if args.audio is None:
+        parser.error("provide an audio path or --check-env")
+    if not args.audio.is_file():
+        parser.error(f"audio file not found: {args.audio}")
+    try:
+        transcriber = FileTranscriber(args.model, args.device)
+        result = transcriber.transcribe(args.audio, args.warmup)
+        print(f"Input: {result['input']}")
+        print(f"Audio duration: {result['audio_duration_s']:.3f} s")
+        print(f"Inference time: {result['inference_time_s']:.3f} s")
+        print(f"RTF: {result['rtf']:.4f}")
+        print(f"Transcript: {result['transcript']}")
+        if args.output:
+            args.output.parent.mkdir(parents=True, exist_ok=True)
+            result["environment"] = check_environment()
+            args.output.write_text(json.dumps(result, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    except (ImportError, OSError, RuntimeError, ValueError) as error:
+        print(f"Inference failed: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

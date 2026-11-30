@@ -1,0 +1,11 @@
+# Linux / WSL2, Python 3.12. Install CUDA PyTorch first (see README).
+torch==2.7.1
+torchaudio==2.7.1
+nemo_toolkit[asr]==2.5.3
+numpy==1.26.4
+scipy==1.15.3
+soundfile==0.13.1
+peft==0.17.1
+# New Arrow releases require NumPy 2, while this NeMo ASR extra requires <2.
+datasets==3.6.0
+pyarrow==20.0.0
