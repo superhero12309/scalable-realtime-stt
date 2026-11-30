@@ -119,6 +119,14 @@ class TranslationTests(unittest.IsolatedAsyncioTestCase):
         language, method = await resolve_language("auto", "vi-VN", "This is an English sentence with enough words to identify its language.")
         self.assertEqual((language, method), ("vi-VN", "asr_tag"))
 
+    async def test_auto_translates_partial_without_waiting_for_stop(self):
+        self.session.source = "auto"
+        self.session.configure(True, "en-US")
+        self.session.update("Hôm nay chúng ta kiểm tra bản dịch cập nhật trực tiếp trong khi người nói vẫn tiếp tục nói.")
+        await self.session.flush(timeout=5)
+        self.assertEqual(self.session.source, "vi-VN")
+        self.assertTrue(any(message["type"] == "translation" for message in self.messages))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -159,7 +159,7 @@ async def transcribe_audio(path: Path, language: str, session_id: str, engine, s
                 if processed - last_progress >= 1:
                     last_progress = processed
                     yield {"type": "progress", "processed_seconds": processed, "duration_seconds": duration,
-                           "preview": state.transcript[-600:], "language": state.detected_language}
+                           "text": state.transcript, "preview": state.transcript[-600:], "language": state.detected_language}
     finally:
         scheduler.cancel(session_id)
         state = None

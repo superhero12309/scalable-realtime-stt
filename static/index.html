@@ -169,7 +169,7 @@
           }
           if (message.type === 'translation' && translateToggle.checked && message.target_language === targetSelect.value) {
             translatedPartial.textContent = message.text;
-            translationStatus.textContent = 'Đã cập nhật bản dịch.';
+            translationStatus.textContent = 'Bản dịch đang cập nhật trực tiếp, có độ trễ xử lý so với bản gốc.';
           }
           if (message.type === 'translation_error') translationStatus.textContent = `Lỗi dịch: ${message.message}`;
           if (message.type === 'error') {
@@ -304,9 +304,15 @@
       if (message.type === 'progress') {
         mediaProgress.value = 100 * message.processed_seconds / message.duration_seconds;
         mediaStatus.textContent = `Đang nhận dạng: ${message.processed_seconds.toFixed(1)} / ${message.duration_seconds.toFixed(1)} giây audio`;
-        mediaText.value = message.preview;
+        mediaText.value = message.text || message.preview;
       }
       if (message.language) mediaLanguage.textContent = `Ngôn ngữ: ${languageNames[message.language] || message.language}`;
+      if (message.type === 'language') mediaLanguage.textContent = `Ngôn ngữ: ${languageNames[message.detected_language] || message.detected_language} (nhận diện từ văn bản)`;
+      if (message.type === 'translation') {
+        document.querySelector('#media-translation-panel').hidden = false;
+        mediaTranslation.value = message.text;
+      }
+      if (message.type === 'translation_error') mediaStatus.textContent = `Bản dịch: ${message.message}`;
       if (message.type === 'transcript' || message.type === 'result') {
         mediaText.value = message.text;
         document.querySelector('#media-download').disabled = !message.text;

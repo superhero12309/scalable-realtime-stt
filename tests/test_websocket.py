@@ -194,6 +194,34 @@ class WebSocketTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(translated["target_language"], "vi-VN")
         self.assertTrue(any(ord(character) > 127 for character in translated["text"]))
 
+    @unittest.skipUnless(os.getenv("STT_TEST_TRANSLATION") == "1", "set STT_TEST_TRANSLATION=1 for real NLLB inference")
+    async def test_live_translation_arrives_before_stop(self) -> None:
+        audio, _ = load_audio(Path("results/jfk.flac"))
+        audio = np.tile(audio, 3)
+        socket, _ = await self.connect(language="auto", translate=True, target_language="vi-VN")
+        translated = asyncio.Event()
+
+        async def receive():
+            async for raw in socket:
+                update = json.loads(raw)
+                self.assertNotIn(update["type"], ("error", "translation_error"), update)
+                if update["type"] == "translation" and update["text"]:
+                    translated.set()
+
+        receiver = asyncio.create_task(receive())
+        try:
+            for offset in range(0, len(audio), 1600):
+                await socket.send(audio[offset:offset + 1600].astype("<f4").tobytes())
+                await asyncio.sleep(.1)
+                if translated.is_set():
+                    break
+            self.assertTrue(translated.is_set(), "No translation arrived while recording; Stop was never sent")
+            await socket.send(json.dumps({"type": "stop"}))
+            await asyncio.wait_for(receiver, timeout=40)
+        finally:
+            receiver.cancel()
+            await socket.close()
+
 
 if __name__ == "__main__":
     unittest.main()

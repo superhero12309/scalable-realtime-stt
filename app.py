@@ -23,7 +23,7 @@ import numpy as np
 
 from asr import DEFAULT_MODEL, StreamingTranscriber, check_environment
 from scheduler import FairScheduler
-from translation import LANGUAGES, Translator, TranslationSession, resolve_language, split_text
+from translation import LANGUAGES, Translator, TranslationSession, resolve_language
 from media import (BODY_LIMIT_MESSAGE, MAX_MEDIA_BYTES, MAX_MEDIA_SECONDS, MediaBodyLimit,
                    download_media, extract_audio, ndjson, transcribe_audio)
 
@@ -172,6 +172,8 @@ async def transcribe_media(request: Request) -> StreamingResponse:
             await form.close()
 
     async def generate():
+        producer = None
+        translation = None
         try:
             if url:
                 yield ndjson({"type": "status", "stage": "download"})
@@ -179,37 +181,62 @@ async def transcribe_media(request: Request) -> StreamingResponse:
             yield ndjson({"type": "status", "stage": "extract"})
             audio_path = Path(directory.name) / "audio.wav"
             await extract_audio(source, audio_path)
-            transcript = None
-            async for update in transcribe_audio(audio_path, language, session_id, app.state.engine,
-                                                 app.state.scheduler, app.state.worker):
-                if update["type"] == "transcript":
-                    transcript = update
+            queue = asyncio.Queue(maxsize=8)
+            latest = {"text": None, "error": None}
+
+            async def send_translation(update):
+                if update["type"] == "translation":
+                    latest["text"] = update["text"]
+                    latest["error"] = None
+                elif update["type"] == "translation_error":
+                    latest["error"] = update["message"]
+                await queue.put(update)
+
+            translation = TranslationSession(app.state.translator, language, send_translation)
+            translation.configure(enabled == "true", target)
+
+            async def produce():
+                try:
+                    transcript = None
+                    async for update in transcribe_audio(audio_path, language, session_id, app.state.engine,
+                                                         app.state.scheduler, app.state.worker):
+                        if update["type"] == "transcript":
+                            transcript = update
+                        await queue.put(update)
+                        translation.set_source(update.get("language"))
+                        translation.update(update.get("text", ""))
+                    result = {**transcript, "type": "result", "translation": None, "target_language": target}
+                    try:
+                        await translation.flush(timeout=60)
+                    except (ValueError, asyncio.TimeoutError) as error:
+                        latest["error"] = str(error) or "Dịch quá thời gian chờ. Bản gốc vẫn đầy đủ."
+                    if latest["error"]:
+                        result["translation_error"] = latest["error"]
+                    elif enabled == "true":
+                        result["translation"] = latest["text"]
+                    await queue.put(result)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as error:
+                    await queue.put({"type": "error", "message": str(error) or "Không xử lý được media."})
+                await queue.put(None)
+
+            producer = asyncio.create_task(produce())
+            while True:
+                update = await queue.get()
+                if update is None:
+                    break
                 yield ndjson(update)
-            result = {**transcript, "type": "result", "translation": None, "target_language": target}
-            if enabled == "true" and transcript["text"]:
-                if transcript["language"] not in LANGUAGES:
-                    result["translation_error"] = "Chưa phát hiện được ngôn ngữ để dịch. Hãy chọn nguồn và thử lại."
-                else:
-                    translated = []
-                    segments = split_text(transcript["text"])
-                    for index, segment in enumerate(segments):
-                        yield ndjson({"type": "status", "stage": "translation", "completed": index, "total": len(segments)})
-                        try:
-                            value = await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(
-                                app.state.translator.worker, app.state.translator.translate,
-                                segment, transcript["language"], target), timeout=60)
-                        except Exception as error:
-                            result["translation_error"] = str(error) or "Dịch quá thời gian chờ. Bản gốc vẫn đầy đủ."
-                            break
-                        translated.append(value)
-                    else:
-                        result["translation"] = " ".join(translated)
-            yield ndjson(result)
         except asyncio.CancelledError:
             raise
         except Exception as error:
             yield ndjson({"type": "error", "message": str(error) or "Không xử lý được video/audio."})
         finally:
+            if producer is not None:
+                producer.cancel()
+                await asyncio.gather(producer, return_exceptions=True)
+            if translation is not None:
+                await translation.close()
             await cleanup()
 
     return StreamingResponse(generate(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"},

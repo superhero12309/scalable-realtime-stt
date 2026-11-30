@@ -137,7 +137,7 @@ class TranslationSession:
         self.finished.set()
         self.closed = False
         self.cache: list[tuple[str, str]] = []
-        self.interval = float(os.getenv("STT_TRANSLATION_INTERVAL", "2"))
+        self.interval = float(os.getenv("STT_TRANSLATION_INTERVAL", "0.75"))
         self.task = asyncio.create_task(self.run())
 
     def configure(self, enabled: bool, target: str) -> None:
@@ -172,9 +172,18 @@ class TranslationSession:
         while not self.closed:
             await self.changed.wait()
             self.changed.clear()
-            if not self.enabled or not self.text.strip() or self.source not in LANGUAGES:
+            if not self.enabled or not self.text.strip():
                 self.completed_revision = self.revision
                 self.finished.set()
+                continue
+            if self.source not in LANGUAGES:
+                generation = self.generation
+                detected = await asyncio.to_thread(detect_text_language, self.text)
+                if generation == self.generation and self.source not in LANGUAGES and detected:
+                    self.set_source(detected)
+                    await self.send({"type": "language", "detected_language": detected, "language_detection": "text_model"})
+                if self.source not in LANGUAGES:
+                    self.finished.set()
                 continue
             await asyncio.sleep(max(0, self.interval - (time.monotonic() - last_started)))
             revision, generation, target, text = self.revision, self.generation, self.target, self.text
@@ -194,6 +203,11 @@ class TranslationSession:
                     else:
                         value = await loop.run_in_executor(self.translator.worker, self.translator.translate,
                                                            segment, self.source, target)
+                        if index < len(segments) - 1 and generation == self.generation and self.enabled:
+                            # Long video snapshots may contain several new sentences.
+                            # Publish each completed sentence without rewinding cached text.
+                            await self.send({"type": "translation", "text": " ".join([value for _, value in translated] + [value]),
+                                             "source_language": self.source, "target_language": target})
                     translated.append((segment, value))
                 # New ASR partials may arrive during CPU inference. Cache the
                 # matching prefix, but never publish a stale language/config.
@@ -212,10 +226,10 @@ class TranslationSession:
                     self.finished.set()
 
     async def flush(self, timeout: float = 30) -> None:
-        if self.enabled and self.text.strip() and self.source not in LANGUAGES:
-            raise ValueError("Chưa phát hiện được ngôn ngữ để dịch. Hãy chọn ngôn ngữ nguồn và thử lại.")
         if self.enabled:
             await asyncio.wait_for(self.finished.wait(), timeout=timeout)
+            if self.text.strip() and self.source not in LANGUAGES:
+                raise ValueError("Chưa phát hiện được ngôn ngữ để dịch. Hãy chọn ngôn ngữ nguồn và thử lại.")
 
     async def close(self) -> None:
         self.closed = True

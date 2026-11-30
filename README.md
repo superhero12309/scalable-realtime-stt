@@ -4,7 +4,7 @@
 cache-aware FastConformer + RNN-T. Giao diện hiện cho chọn 28 ngôn ngữ,
 trong đó có Việt, Anh, Trung, Nhật, Hàn, Pháp, Đức và Tây Ban Nha.
 Mặc định **Tự phát hiện**: ưu tiên tag ngôn ngữ của ASR; nếu thiếu tag lúc
-kết thúc, dùng bộ nhận diện văn bản langid dự phòng trên CPU. Ứng dụng
+đang chạy, dùng bộ nhận diện văn bản langid dự phòng trên CPU khi đoạn đã đủ dài. Ứng dụng
 hiển thị kết quả và dùng ngôn ngữ đó cho phần dịch. Có thể chọn nguồn thủ công khi
 auto chưa nhận ra hoặc nhận sai. Chế độ này có trên cả live và video/audio.
 
@@ -12,6 +12,22 @@ Tùy chọn **Bật dịch** dùng NLLB-200 distilled 600M để dịch văn b�
 Ngôn ngữ đích mặc định là **English**, có thể đổi. Tắt dịch thì không tạo
 lượt dịch mới; lượt CPU đang chạy có thể hoàn tất nhưng không hiển thị.
 Bản gốc cập nhật độc lập; bản dịch có thể chậm hơn bản gốc.
+Bản dịch nhận partial transcript ngay khi đang thu, không chờ Stop hay
+transcript hoàn tất. Ngay cả khi chọn auto và ASR chưa phát tag, app có thể
+nhận diện nguồn từ đoạn đang nói để bắt đầu dịch. Chọn sẵn nguồn giúp dịch
+khởi động sớm hơn với câu ngắn.
+
+Video upload/URL cũng chạy ASR và dịch song song, trả các cập nhật bản dịch
+trong cùng luồng tiến độ. Clip ngắn được ASR xử lý nhanh có thể chép lời
+xong trước khi CPU kịp trả bản dịch đầu tiên. Đây là hai worker chạy đồng
+thời, không bảo đảm bản dịch xuất hiện đúng cùng mili giây với mỗi từ.
+Lượt kiểm tra mới có 43 test API/unit/live đạt, sáu test GPU/fixture riêng
+được báo skip (`results/live-translation-tests.log`). Test thật kiểm tra
+rõ bản dịch tới **trước khi gửi Stop**. Chrome cũng đã xác minh điều này
+(`results/browser-live-parallel.png`); lượt cold với auto mất khoảng 14.2 s
+từ click Start đến bản dịch đầu, bao gồm nạp model/nhận diện nguồn. Đây
+không phải cam kết latency 0.75 s; model dịch CPU có thể chậm khi câu dài
+hoặc nhiều phiên. Chọn nguồn sẵn giúp tránh chờ nhận diện auto.
 
 ```text
 Microphone / tab → AudioWorklet PCM → WebSocket → resample liên tục
@@ -70,7 +86,7 @@ curl -N -F 'url=https://raw.githubusercontent.com/openai/whisper/main/tests/jfk.
 curl -N -F 'file=@/path/to/video.mp4' -F language=auto -F translate=true -F target_language=en-US http://localhost:8000/media/transcribe
 ```
 
-Auto ưu tiên tag do Nemotron sinh. Khi thiếu tag ở cuối phiên, langid
+Auto ưu tiên tag do Nemotron sinh. Khi thiếu tag trong lúc dịch live, langid
 phân loại đoạn văn bản đầu (tối đa 2000 ký tự), yêu cầu tối thiểu 40 chữ
 cái và normalized score >=0.95. Đây là điểm của classifier văn bản, không
 phải độ tin cậy âm thanh đã hiệu chỉnh; không hiển thị thành phần trăm
@@ -124,7 +140,7 @@ không dùng nhiều Uvicorn workers vì sẽ nhân bản model.
 | `STT_MAX_BATCH_SIZE` | `4` | Số phiên tối đa trong lượt scheduler |
 | `STT_MAX_WAIT_MS` | `30` | Deadline gom batch; không phải tổng latency |
 | `STT_TRANSLATION_MODEL` | `facebook/nllb-200-distilled-600M` | Model dịch |
-| `STT_TRANSLATION_INTERVAL` | `2` | Khoảng cách tối thiểu giữa các lượt dịch mỗi phiên (s) |
+| `STT_TRANSLATION_INTERVAL` | `0.75` | Khoảng cách tối thiểu giữa các lượt dịch mỗi phiên (s), chưa gồm thời gian suy luận |
 | `STT_MAX_FRAME_SECONDS` | `0.5` | Giới hạn gói PCM |
 | `STT_IDLE_TIMEOUT` | `120` | Ngắt phiên không gửi dữ liệu (s) |
 | `STT_HOST` / `STT_PORT` | `127.0.0.1` / `8000` | Địa chỉ server |
