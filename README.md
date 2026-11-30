@@ -4,18 +4,23 @@ Dự án dùng NVIDIA NeMo FastConformer + RNN-T, ưu tiên kiểm chứng từn
 đoạn trên RTX 4060 Laptop 8 GB. Checkpoint mặc định nhận dạng **tiếng Anh**;
 không tuyên bố hỗ trợ tiếng Việt. Tài liệu này viết bằng tiếng Việt.
 
-Đã kiểm chứng **Phase 0: nhận dạng tệp âm thanh** trên GPU. Chưa có giao diện
-web, streaming, nhiều người dùng hoặc dynamic batching. Chỉ chuyển sang
-Phase 1 sau khi nhận dạng thật vượt qua kiểm tra đầu vào/đầu ra.
+Đã kiểm chứng Phase 0 và **Phase 1: native cache-aware streaming cho một
+người dùng** trên GPU. Chưa có nhiều người dùng hoặc dynamic batching.
 
 ```text
 Tệp âm thanh → đọc/mono/resample 16 kHz → NeMo FastConformer → RNN-T → văn bản + RTF
+
+Microphone/tab → AudioWorklet (PCM float32) → WebSocket → resample liên tục
+  → STFT có overlap → chunk features → encoder cache + RNN-T hypothesis → văn bản
 ```
 
 `asr.py` chứa CLI, kiểm tra môi trường, chuẩn hóa âm thanh, nạp một model và
 đo suy luận. `requirements.txt` giữ các dependency trực tiếp. `tests/test_asr.py`
-kiểm tra âm thanh mà không tải model. Chưa tạo `app.py`, `scheduler.py` và
-`static/` vì chưa đến giai đoạn sử dụng chúng.
+kiểm tra âm thanh mà không tải model. `app.py` quản lý FastAPI, WebSocket và
+vòng đời phiên. `static/index.html` là giao diện không framework;
+`static/worklet.js` thu âm PCM. `tests/test_streaming.py` kiểm tra model thật,
+`tests/test_websocket.py` kiểm tra server thật; cả hai nhóm cần bật riêng.
+Chưa cần `scheduler.py` trong giai đoạn một người dùng.
 
 ## Môi trường và cài đặt
 
@@ -111,8 +116,8 @@ ffmpeg -i input.m4a -ac 1 -ar 16000 speech.wav
 
 ## Lộ trình sau khi Phase 0 đạt
 
-1. Phase 1: FastAPI/WebSocket, AudioWorklet, microphone và tab audio; một
-   người dùng. Sẽ kiểm tra API cache-aware chính thức trước khi triển khai.
+1. Phase 1 (đã đạt): FastAPI/WebSocket, AudioWorklet và cache-aware streaming
+   cho một người dùng; quyền tab audio cần kiểm tra thủ công.
 2. Phase 2: tách buffer/cache/hypothesis cho từng phiên, dùng chung model,
    worker GPU tuần tự; kiểm thử lần lượt hai rồi bốn người dùng.
 3. Phase 3: scheduler công bằng, hàng đợi có giới hạn. Chỉ gọi là dynamic
@@ -121,11 +126,89 @@ ffmpeg -i input.m4a -ac 1 -ar 16000 speech.wav
    người dùng khi độ trễ và VRAM cho phép. Đo trung bình/P95 độ trễ, queue,
    RTF, throughput, bộ nhớ, quá tải và công bằng.
 
-Chưa có lệnh chạy web, chia sẻ tab hoặc benchmark nhiều phiên vì chưa có
-các chức năng đó. Trong Phase 1, tab audio phụ thuộc trình duyệt và việc
-người dùng bật chia sẻ âm thanh. `transcribe()` cho từng đoạn độc lập không
-được xem là native streaming. Cache encoder và hypothesis RNN-T phải được
-giữ qua các chunk; không nhận dạng lại toàn bộ lịch sử.
+## Chạy live transcription (Phase 1)
+
+```bash
+source ~/.venvs/scalable-stt/bin/activate
+cd '/mnt/d/CS232 - Concurrent Speech-to-text/scalable reatime_demo'
+python app.py
+```
+
+Mở `http://localhost:8000` bằng Chrome/Edge trên Windows. Nhấn **Start
+Microphone**, cho phép microphone rồi nói tiếng Anh. Nhấn **Stop** để flush
+resampler, features cuối và gửi bản ghi hoàn tất. Transcript tạm thay thế
+toàn bộ hypothesis hiện tại; chỉ thêm một bản ghi final khi dừng, tránh
+ghép lặp từ giữa các chunk. Bản ghi mới có cache và hypothesis mới.
+Chưa tách câu dựa trên VAD; mỗi lần Start/Stop là một final segment.
+
+Để thu tab: nhấn **Share Tab Audio**, chọn một tab đang phát tiếng Anh và
+bật **Share tab audio**. Nếu trình duyệt không cấp audio track, giao diện
+báo lỗi và giải phóng các track. Không tải video YouTube. Việc chọn tab và
+quyền chia sẻ âm thanh phụ thuộc trình duyệt/hệ điều hành; cần kiểm tra
+thủ công trên trình duyệt của bạn. HTTPS hoặc localhost là điều kiện để
+browser cấp quyền microphone/AudioWorklet.
+
+Chạy **một tiến trình**, không dùng nhiều Uvicorn workers hay reload khi đo:
+model được nạp đúng một lần khi server khởi động. Một worker thread thực
+hiện các thao tác model. Kết nối thứ hai bị từ chối rõ ràng ở Phase 1.
+`GET /health` cho biết số phiên đang hoạt động và model/device.
+
+Các biến môi trường tùy chọn (đặt trước `python app.py`):
+
+| Biến | Mặc định | Ý nghĩa |
+| --- | --- | --- |
+| `STT_MODEL` | checkpoint nêu trên | Model 16 kHz tương thích cache-aware |
+| `STT_DEVICE` | `auto` | `cuda`, `cpu` hoặc tự chọn |
+| `STT_LOOKAHEAD` | `1` | right context; model hỗ trợ 0/1/6/13 |
+| `STT_HOST` / `STT_PORT` | `127.0.0.1` / `8000` | địa chỉ server |
+| `STT_MAX_FRAME_SECONDS` | `0.5` | giới hạn mỗi gói PCM |
+| `STT_IDLE_TIMEOUT` | `120` | ngắt phiên không gửi dữ liệu (s) |
+
+Worklet gộp kênh thành mono, gửi gói 80 ms và báo sample rate thực của
+AudioContext. Server cũng nhận được stereo interleaved khi client khác báo
+`channels=2`. `soxr.ResampleStream` giữ trạng thái qua các gói. Features
+được trích từ cửa sổ WAV có overlap STFT và một mẫu ngữ cảnh preemphasis,
+chỉ phát features đã có đủ ngữ cảnh phải. Kiểm thử so sánh với tiền xử lý
+cả tín hiệu để phát hiện mất/lặp features ở ranh giới gói.
+
+Model mặc định `normalize=NA`. Checkpoint yêu cầu global normalization,
+STFT kiểu khác hoặc frame splicing chưa được hỗ trợ và bị từ chối rõ ràng.
+Với right context 1, cấu hình thật là chunk features `[9,16]`, pre-encoder
+context `[0,9]`, bỏ hai pre-encoded steps từ chunk thứ hai. Các con số được
+đọc từ `encoder.streaming_cfg`; không đặt lại cache theo thời gian.
+Encoder attention/convolution cache và RNN-T hypothesis được truyền lại vào
+`conformer_stream_step()`, không gọi lại `transcribe()` cho lịch sử âm thanh.
+Đuôi ngắn hơn minimum sampling frames được pad khi Stop để flush.
+
+Server chỉ đọc tiếp khi xử lý xong gói hiện tại: WebSocket queue giới hạn
+tám gói, mỗi gói tối đa 1 MiB ở transport và tối đa 0.5 s ở ứng dụng.
+Browser dừng nếu pending send vượt khoảng hai giây. Server ngắt client
+không nhận kết quả trong năm giây. Không âm thầm bỏ chunk. Đóng socket sẽ
+xóa tham chiếu phiên và cache; bộ nhớ reserved của PyTorch có thể vẫn giữ
+cho lần sử dụng sau. Transcript/hypothesis tăng theo số từ, dù audio và
+feature buffers luôn có giới hạn.
+
+```bash
+# Không tải model; nhóm cần GPU/server được báo skipped một cách rõ ràng.
+python -m unittest discover -s tests -v
+# Kiểm tra features, silence, recording lặp, cache, speech xuyên nhiều chunk.
+STT_TEST_MODEL=1 python -m unittest discover -s tests -v
+# Mở app.py ở terminal khác trước khi chạy.
+STT_TEST_SERVER=1 python -m unittest discover -s tests -v
+```
+
+Kiểm thử WebSocket đã đạt: phát mẫu JFK ở tốc độ thực, partial/final,
+reconnect, client thứ hai, stereo 48 kHz, recording silence lặp và gói quá
+lớn. Kiểm thử Chrome với âm thanh prerecorded đã đi qua microphone capture
+giả lập → AudioWorklet → server → transcript, Stop rồi Start lại; không có
+JavaScript error. Ảnh kiểm tra ở `results/browser.png`. Đây không phải xác
+nhận microphone vật lý hoặc thao tác chọn tab của người dùng.
+Tám kiểm thử audio/model đã đạt, bao gồm bốn phút audio silence chạy tăng
+tốc với hơn 1000 bước suy luận, xác nhận audio/features/context có giới hạn
+và không reset cache. Đây là kiểm tra tính đúng, không phải benchmark real-time.
+
+Chưa có lệnh benchmark nhiều phiên ở Phase 1; không suy ra streaming latency
+hay khả năng phục vụ nhiều người dùng từ bảng nhận dạng tệp phía trên.
 
 ## Nguồn API và giới hạn
 

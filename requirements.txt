@@ -9,3 +9,6 @@ peft==0.17.1
 # New Arrow releases require NumPy 2, while this NeMo ASR extra requires <2.
 datasets==3.6.0
 pyarrow==20.0.0
+soxr==1.0.0
+fastapi==0.115.12
+uvicorn[standard]==0.34.3

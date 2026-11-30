@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import importlib.metadata
 import json
 import math
@@ -133,6 +134,152 @@ class FileTranscriber:
             result["peak_allocated_mib"] = torch.cuda.max_memory_allocated(self.device) / 2**20
             result["peak_reserved_mib"] = torch.cuda.max_memory_reserved(self.device) / 2**20
         return result
+
+
+@dataclass
+class StreamState:
+    """Audio and native NeMo state belonging to exactly one recording."""
+
+    waveform: Any
+    waveform_start: int = 0
+    total_samples: int = 0
+    next_frame: int = 0
+    features: Any = None
+    feature_history: Any = None
+    encoder_cache: tuple[Any, ...] = ()
+    hypotheses: Any = None
+    steps: int = 0
+    transcript: str = ""
+    stopped: bool = False
+    resampler: Any = None
+
+
+class StreamingTranscriber(FileTranscriber):
+    """Bounded feature windows plus native encoder and RNN-T caches."""
+
+    def __init__(self, checkpoint: str = DEFAULT_MODEL, device: str = "auto", lookahead: int = 1) -> None:
+        super().__init__(checkpoint, device)
+        import copy
+
+        self.model.encoder.set_default_att_context_size([70, lookahead])
+        self.model.encoder.setup_streaming_params()
+        self.streaming_cfg = self.model.encoder.streaming_cfg
+        self.preprocessor = copy.deepcopy(self.model.preprocessor).eval()
+        featurizer = self.preprocessor.featurizer
+        # Global normalization cannot be reproduced from a bounded live buffer.
+        if featurizer.normalize not in (None, "NA", "None"):
+            raise ValueError("Live input currently requires an unnormalized streaming checkpoint (normalize=NA).")
+        if featurizer.exact_pad or featurizer.frame_splicing != 1:
+            raise ValueError("Live feature extraction requires centered STFT and frame_splicing=1.")
+        self.hop = featurizer.hop_length
+        self.half_fft = featurizer.n_fft // 2
+        self.left_margin = math.ceil((self.half_fft + 1) / self.hop) * self.hop
+
+    def new_stream(self, sample_rate: int) -> StreamState:
+        """Reset caches only at the start of a genuinely new recording."""
+        import numpy as np
+        import soxr
+
+        if not 8_000 <= sample_rate <= 192_000:
+            raise ValueError("Input sample rate must be between 8000 and 192000 Hz.")
+        state = StreamState(waveform=np.empty(0, dtype=np.float32))
+        state.encoder_cache = self.model.encoder.get_initial_cache_state(batch_size=1)
+        if sample_rate != SAMPLE_RATE:
+            state.resampler = soxr.ResampleStream(sample_rate, SAMPLE_RATE, 1, dtype="float32")
+        return state
+
+    def extract_features(self, state: StreamState, audio: Any, final: bool = False) -> Any:
+        """Emit each feature once; retain only STFT overlap and preemphasis context."""
+        import numpy as np
+        import torch
+
+        state.waveform = np.concatenate((state.waveform, audio))
+        state.total_samples += len(audio)
+        if final:
+            end_frame = state.total_samples // self.hop
+        else:
+            # Do not emit frames that still need unseen right-side FFT samples.
+            end_frame = min(
+                state.total_samples // self.hop,
+                max(0, (state.total_samples - self.half_fft) // self.hop + 1),
+            )
+        if end_frame <= state.next_frame:
+            return None
+        signal = torch.from_numpy(state.waveform).unsqueeze(0).to(self.device)
+        length = torch.tensor([signal.shape[-1]], device=self.device, dtype=torch.long)
+        with torch.inference_mode():
+            features, _ = self.preprocessor(input_signal=signal, length=length)
+        offset = state.waveform_start // self.hop
+        emitted = features[:, :, state.next_frame - offset : end_frame - offset].clone()
+        state.next_frame = end_frame
+        retain_start = max(0, state.next_frame * self.hop - self.left_margin)
+        drop = retain_start - state.waveform_start
+        state.waveform = state.waveform[drop:].copy()
+        state.waveform_start = retain_start
+        return emitted
+
+    def push_audio(self, state: StreamState, audio: Any, final: bool = False) -> list[dict[str, Any]]:
+        """Resample continuously, assemble model chunks, and advance cached inference."""
+        import numpy as np
+        import torch
+
+        if state.stopped:
+            raise ValueError("This recording has already stopped.")
+        if audio.ndim != 1 or not np.isfinite(audio).all():
+            raise ValueError("Expected finite mono PCM samples.")
+        if state.resampler is not None:
+            audio = state.resampler.resample_chunk(audio, last=final)
+        emitted = self.extract_features(state, audio, final)
+        if emitted is not None:
+            state.features = emitted if state.features is None else torch.cat((state.features, emitted), dim=-1)
+        updates: list[dict[str, Any]] = []
+        with torch.inference_mode():
+            while state.features is not None and state.features.shape[-1] > 0:
+                first = state.steps == 0
+                index = 0 if first else 1
+                chunk_size = self.streaming_cfg.chunk_size[index]
+                if state.features.shape[-1] < chunk_size and not final:
+                    break
+                chunk = state.features[:, :, :chunk_size]
+                consumed = chunk.shape[-1]
+                is_last = final and consumed == state.features.shape[-1]
+                sampling = self.model.encoder.pre_encode.get_sampling_frames()[index]
+                if chunk.shape[-1] < sampling:
+                    chunk = torch.nn.functional.pad(chunk, (0, sampling - chunk.shape[-1]))
+                context = self.streaming_cfg.pre_encode_cache_size[index]
+                if context:
+                    history = state.feature_history[:, :, -context:]
+                    history = torch.nn.functional.pad(history, (context - history.shape[-1], 0))
+                    chunk = torch.cat((history, chunk), dim=-1)
+                lengths = torch.tensor([chunk.shape[-1]], device=self.device, dtype=torch.long)
+                self._synchronize()
+                started = time.perf_counter()
+                _, hypotheses, channel, temporal, cache_lengths, next_hypotheses = self.model.conformer_stream_step(
+                    processed_signal=chunk,
+                    processed_signal_length=lengths,
+                    cache_last_channel=state.encoder_cache[0],
+                    cache_last_time=state.encoder_cache[1],
+                    cache_last_channel_len=state.encoder_cache[2],
+                    previous_hypotheses=state.hypotheses,
+                    keep_all_outputs=is_last,
+                    drop_extra_pre_encoded=0 if first else self.streaming_cfg.drop_extra_pre_encoded,
+                    return_transcription=True,
+                )
+                self._synchronize()
+                elapsed = time.perf_counter() - started
+                state.encoder_cache = (channel, temporal, cache_lengths)
+                state.hypotheses = next_hypotheses
+                state.transcript = hypotheses[0].text
+                taken = state.features[:, :, :consumed]
+                history = taken if state.feature_history is None else torch.cat((state.feature_history, taken), dim=-1)
+                state.feature_history = history[:, :, -self.streaming_cfg.pre_encode_cache_size[1] :].clone()
+                state.features = state.features[:, :, consumed:].clone()
+                state.steps += 1
+                updates.append({"type": "partial", "text": state.transcript, "inference_ms": elapsed * 1000, "step": state.steps})
+        if final:
+            state.stopped = True
+            updates.append({"type": "final", "text": state.transcript, "step": state.steps})
+        return updates
 
 
 def main() -> int:

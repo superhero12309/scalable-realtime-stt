@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Live Speech to Text</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, sans-serif; color: #182b36; background: #f3f6f7; }
+    body { max-width: 860px; margin: 64px auto; padding: 0 24px; }
+    h1 { font-size: 2.2rem; margin-bottom: 8px; }
+    p { line-height: 1.6; }
+    .label { color: #376d68; text-transform: uppercase; letter-spacing: .12em; font-size: .8rem; font-weight: 700; }
+    .controls { display: flex; flex-wrap: wrap; gap: 12px; margin: 28px 0 20px; }
+    button { font: inherit; padding: 12px 18px; border: 1px solid #bacacb; border-radius: 8px; cursor: pointer; background: white; color: inherit; }
+    #mic { background: #17645c; color: white; border-color: #17645c; }
+    button:disabled { opacity: .5; cursor: default; }
+    #status { min-height: 28px; color: #416069; }
+    .transcript { margin-top: 20px; padding: 28px; background: white; border: 1px solid #d5e0e2; border-radius: 12px; min-height: 220px; font-size: 1.3rem; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+    #partial { color: #376d68; }
+    .hint { color: #576f78; font-size: .9rem; }
+  </style>
+</head>
+<body>
+  <div class="label">FastConformer · RNN-T · English</div>
+  <h1>Live Speech to Text</h1>
+  <p>Nhận dạng giọng nói tiếng Anh từ microphone hoặc âm thanh tab trình duyệt.</p>
+  <div class="controls">
+    <button id="mic">Start Microphone</button>
+    <button id="tab">Share Tab Audio</button>
+    <button id="stop" disabled>Stop</button>
+  </div>
+  <div id="status" role="status" aria-live="polite">Sẵn sàng kết nối.</div>
+  <div class="transcript" aria-label="Transcript"><span id="final"></span><span id="partial"></span></div>
+  <p class="hint">Dùng Chrome hoặc Edge trên localhost. Khi chia sẻ tab, chọn một tab và bật “Share tab audio”. Khả năng chia sẻ âm thanh phụ thuộc trình duyệt và quyền truy cập.</p>
+<script>
+  const micButton = document.querySelector('#mic');
+  const tabButton = document.querySelector('#tab');
+  const stopButton = document.querySelector('#stop');
+  const status = document.querySelector('#status');
+  const finalText = document.querySelector('#final');
+  const partialText = document.querySelector('#partial');
+  let capture, context, source, recorder, socket, stopping = false, flushResolve, generation = 0;
+
+  function buttons(recording) {
+    micButton.disabled = tabButton.disabled = recording;
+    stopButton.disabled = !recording;
+  }
+  async function release() {
+    if (capture) capture.getTracks().forEach(track => track.stop());
+    if (source) source.disconnect();
+    if (recorder) recorder.disconnect();
+    if (context && context.state !== 'closed') await context.close();
+    capture = context = source = recorder = undefined;
+    buttons(socket && socket.readyState !== WebSocket.CLOSED);
+  }
+  async function start(tabAudio) {
+    const recordingGeneration = ++generation;
+    buttons(true);
+    stopping = false;
+    partialText.textContent = '';
+    try {
+      if (!navigator.mediaDevices || !window.AudioWorkletNode) throw Error('Cần trình duyệt hỗ trợ AudioWorklet và localhost/HTTPS.');
+      status.textContent = 'Đang xin quyền thu âm…';
+      capture = tabAudio
+        ? await navigator.mediaDevices.getDisplayMedia({video: true, audio: true})
+        : await navigator.mediaDevices.getUserMedia({audio: {channelCount: 1}, video: false});
+      if (!capture.getAudioTracks().length) throw Error('Không có audio track. Hãy chọn tab và bật chia sẻ âm thanh.');
+      context = new AudioContext();
+      await context.audioWorklet.addModule('/static/worklet.js');
+      await context.resume();
+      status.textContent = 'Đang kết nối model…';
+      socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+      const ready = new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(Error('Kết nối quá thời gian chờ.')), 15000);
+        socket.onopen = () => socket.send(JSON.stringify({type: 'start', sample_rate: context.sampleRate, channels: 1}));
+        socket.onerror = () => { clearTimeout(timer); reject(Error('Không kết nối được máy chủ.')); };
+        socket.onmessage = ({data}) => {
+          if (recordingGeneration !== generation) return;
+          const message = JSON.parse(data);
+          if (message.type === 'ready') { clearTimeout(timer); resolve(); }
+          if (message.type === 'partial') {
+            partialText.textContent = message.text;
+            status.textContent = `Đang nhận dạng · chunk ${message.step} · ${message.inference_ms.toFixed(1)} ms suy luận`;
+          }
+          if (message.type === 'final') {
+            finalText.textContent += message.text + '\n';
+            partialText.textContent = '';
+            status.textContent = 'Đã hoàn tất bản ghi.';
+          }
+          if (message.type === 'error') {
+            clearTimeout(timer);
+            status.textContent = message.message;
+            reject(Error(message.message));
+            socket.close();
+          }
+        };
+        socket.onclose = () => {
+          if (recordingGeneration !== generation) return;
+          clearTimeout(timer);
+          reject(Error('Máy chủ đã đóng kết nối.'));
+          if (!stopping) status.textContent += ' · Đã ngắt kết nối, có thể bắt đầu lại.';
+          release();
+        };
+      });
+      await ready;
+      source = context.createMediaStreamSource(capture);
+      recorder = new AudioWorkletNode(context, 'pcm-recorder');
+      const mute = context.createGain();
+      mute.gain.value = 0;
+      recorder.port.onmessage = ({data}) => {
+        if (data === 'stopped') { if (flushResolve) flushResolve(); return; }
+        if (socket.readyState !== WebSocket.OPEN) return;
+        if (socket.bufferedAmount > context.sampleRate * 4 * 2) {
+          status.textContent = 'Máy chủ xử lý chậm: đã dừng để tránh tích lũy âm thanh.';
+          stopping = true;
+          socket.close(1000, 'backpressure');
+          release();
+          return;
+        }
+        socket.send(data);
+      };
+      source.connect(recorder).connect(mute).connect(context.destination);
+      capture.getAudioTracks()[0].onended = () => stop();
+      status.textContent = 'Đang nghe…';
+    } catch (error) {
+      status.textContent = error.message;
+      if (socket && socket.readyState < WebSocket.CLOSING) socket.close();
+      await release();
+    }
+  }
+  async function stop() {
+    if (stopping || !recorder) return;
+    stopping = true;
+    stopButton.disabled = true;
+    status.textContent = 'Đang hoàn tất…';
+    await new Promise(resolve => {
+      flushResolve = resolve;
+      recorder.port.postMessage('stop');
+    });
+    flushResolve = undefined;
+    if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({type: 'stop'}));
+    await release();
+  }
+  micButton.onclick = () => start(false);
+  tabButton.onclick = () => start(true);
+  stopButton.onclick = stop;
+</script>
+</body>
+</html>
