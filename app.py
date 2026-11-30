@@ -7,16 +7,25 @@ from functools import partial
 import json
 import os
 from pathlib import Path
+import tempfile
 import uuid
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.background import BackgroundTask
+from starlette.datastructures import UploadFile
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.formparsers import MultiPartException
+from starlette.requests import Request
+from starlette.responses import StreamingResponse
 import numpy as np
 
 from asr import DEFAULT_MODEL, StreamingTranscriber, check_environment
 from scheduler import FairScheduler
-from translation import LANGUAGES, Translator, TranslationSession
+from translation import LANGUAGES, Translator, TranslationSession, resolve_language, split_text
+from media import (BODY_LIMIT_MESSAGE, MAX_MEDIA_BYTES, MAX_MEDIA_SECONDS, MediaBodyLimit,
+                   download_media, extract_audio, ndjson, transcribe_audio)
 
 ROOT = Path(__file__).resolve().parent
 MAX_FRAME_SECONDS = float(os.getenv("STT_MAX_FRAME_SECONDS", "0.5"))
@@ -37,6 +46,7 @@ async def lifespan(app: FastAPI):
     app.state.active = set()
     app.state.rejected_sessions = 0
     app.state.translator = Translator()
+    app.state.media_job = None
     try:
         app.state.engine = await asyncio.get_running_loop().run_in_executor(
             worker,
@@ -63,6 +73,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+app.add_middleware(MediaBodyLimit)
 app.mount("/static", StaticFiles(directory=ROOT / "static"), name="static")
 
 
@@ -96,8 +107,113 @@ async def reset_metrics() -> dict:
 def languages() -> dict:
     return {"sources": app.state.engine.languages,
             "targets": {key: value[0] for key, value in LANGUAGES.items()},
-            "default_source": "vi-VN" if "vi-VN" in app.state.engine.languages else "en-US",
-            "default_target": "en-US"}
+            "default_source": "auto" if "auto" in app.state.engine.languages else "en-US",
+            "default_target": "en-US", "media_max_mb": MAX_MEDIA_BYTES // 1024**2,
+            "media_max_minutes": MAX_MEDIA_SECONDS / 60}
+
+
+@app.post("/media/transcribe")
+async def transcribe_media(request: Request) -> StreamingResponse:
+    """Accept one upload or public media URL, streaming progress and final text."""
+    if app.state.media_job is not None or len(app.state.active) >= MAX_SESSIONS:
+        raise HTTPException(status_code=503, detail="Server đang bận. Chỉ xử lý một video mỗi lần; hãy thử lại sau.")
+    session_id = "media-" + uuid.uuid4().hex
+    app.state.media_job = session_id
+    app.state.active.add(session_id)
+    directory = None
+    form = None
+
+    async def cleanup() -> None:
+        app.state.scheduler.cancel(session_id)
+        app.state.active.discard(session_id)
+        if app.state.media_job == session_id:
+            app.state.media_job = None
+        if directory is not None:
+            await asyncio.to_thread(directory.cleanup)
+
+    try:
+        directory = tempfile.TemporaryDirectory(prefix="stt-media-")
+        source = Path(directory.name) / "input.media"
+        form = await request.form(max_files=1, max_fields=5)
+        file = form.get("file")
+        url = form.get("url", "")
+        language = form.get("language", "auto")
+        target = form.get("target_language", "en-US")
+        enabled = form.get("translate", "false")
+        if not all(isinstance(value, str) for value in (url, language, target, enabled)):
+            raise HTTPException(status_code=400, detail="Tham số không hợp lệ.")
+        url = url.strip()
+        has_file = isinstance(file, UploadFile) and bool(file.filename)
+        if has_file == bool(url):
+            raise HTTPException(status_code=400, detail="Chọn một file hoặc nhập một URL, không dùng cả hai.")
+        if language not in app.state.engine.languages or target not in LANGUAGES or enabled not in ("true", "false"):
+            raise HTTPException(status_code=400, detail="Ngôn ngữ hoặc tùy chọn dịch không hợp lệ.")
+        if has_file:
+            total = 0
+            with source.open("wb") as output:
+                while block := await file.read(64 * 1024):
+                    total += len(block)
+                    if total > MAX_MEDIA_BYTES:
+                        raise HTTPException(status_code=413, detail="File vượt giới hạn dung lượng.")
+                    output.write(block)
+            if total == 0:
+                raise HTTPException(status_code=400, detail="File tải lên rỗng.")
+    except BaseException as error:
+        await cleanup()
+        if isinstance(error, MultiPartException) or (
+            isinstance(error, StarletteHTTPException) and error.detail == BODY_LIMIT_MESSAGE
+        ):
+            raise HTTPException(status_code=413, detail="File vượt giới hạn dung lượng.") from error
+        if isinstance(error, OSError):
+            raise HTTPException(status_code=503, detail="Không thể tạo/lưu file tạm; hãy kiểm tra dung lượng ổ đĩa.") from error
+        raise
+    finally:
+        if form is not None:
+            await form.close()
+
+    async def generate():
+        try:
+            if url:
+                yield ndjson({"type": "status", "stage": "download"})
+                await download_media(url, source)
+            yield ndjson({"type": "status", "stage": "extract"})
+            audio_path = Path(directory.name) / "audio.wav"
+            await extract_audio(source, audio_path)
+            transcript = None
+            async for update in transcribe_audio(audio_path, language, session_id, app.state.engine,
+                                                 app.state.scheduler, app.state.worker):
+                if update["type"] == "transcript":
+                    transcript = update
+                yield ndjson(update)
+            result = {**transcript, "type": "result", "translation": None, "target_language": target}
+            if enabled == "true" and transcript["text"]:
+                if transcript["language"] not in LANGUAGES:
+                    result["translation_error"] = "Chưa phát hiện được ngôn ngữ để dịch. Hãy chọn nguồn và thử lại."
+                else:
+                    translated = []
+                    segments = split_text(transcript["text"])
+                    for index, segment in enumerate(segments):
+                        yield ndjson({"type": "status", "stage": "translation", "completed": index, "total": len(segments)})
+                        try:
+                            value = await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(
+                                app.state.translator.worker, app.state.translator.translate,
+                                segment, transcript["language"], target), timeout=60)
+                        except Exception as error:
+                            result["translation_error"] = str(error) or "Dịch quá thời gian chờ. Bản gốc vẫn đầy đủ."
+                            break
+                        translated.append(value)
+                    else:
+                        result["translation"] = " ".join(translated)
+            yield ndjson(result)
+        except asyncio.CancelledError:
+            raise
+        except Exception as error:
+            yield ndjson({"type": "error", "message": str(error) or "Không xử lý được video/audio."})
+        finally:
+            await cleanup()
+
+    return StreamingResponse(generate(), media_type="application/x-ndjson", headers={"Cache-Control": "no-store"},
+                             background=BackgroundTask(cleanup))
 
 
 @app.websocket("/ws")
@@ -158,15 +274,20 @@ async def transcribe(websocket: WebSocket) -> None:
                 final = True
             result = await app.state.scheduler.submit(session_id, (stream, audio, final))
             for update in result["updates"]:
+                if update["type"] == "final":
+                    detected, method = await resolve_language(language, update.get("detected_language"), update["text"])
+                    update["detected_language"] = detected
+                    update["language_detection"] = method
                 update["queue_wait_ms"] = result["queue_wait_ms"]
                 update["processing_ms"] = result["processing_ms"]
                 await send_update(update)
+                translation.set_source(update.get("detected_language"))
                 translation.update(update["text"])
             if final:
                 try:
                     await translation.flush()
-                except asyncio.TimeoutError:
-                    await send_update({"type": "translation_error", "message": "Translation timeout; original transcript is complete."})
+                except (asyncio.TimeoutError, ValueError) as error:
+                    await send_update({"type": "translation_error", "message": str(error) or "Translation timeout; original transcript is complete."})
                 await websocket.close(code=1000)
                 break
     except WebSocketDisconnect:

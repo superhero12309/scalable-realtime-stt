@@ -4,6 +4,7 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import os
 import re
+import threading
 import time
 from typing import Callable
 
@@ -24,6 +25,52 @@ LANGUAGES = {
     "hu-HU": ("Magyar", "hun_Latn"), "sk-SK": ("Slovenčina", "slk_Latn"),
     "nb-NO": ("Norsk", "nob_Latn"), "et-EE": ("Eesti", "est_Latn"),
 }
+_language_identifier = None
+_language_lock = threading.Lock()
+
+
+def canonical_language(code: str) -> str | None:
+    if code in LANGUAGES:
+        return code
+    primary = code.split("-")[0]
+    if primary == "no":
+        primary = "nb"
+    return next((locale for locale in LANGUAGES if locale.split("-")[0] == primary), None)
+
+
+def detect_language_tag(text: str) -> str | None:
+    """Read the model's language tag; never guess a language from script alone."""
+    tags = re.findall(r"<([a-z]{2,3}-[A-Z]{2})>", text)
+    for tag in tags:
+        language = canonical_language(tag)
+        if language is not None:
+            return language
+    return None
+
+
+def detect_text_language(text: str) -> str | None:
+    """Fallback ML classifier for transcripts lacking an ASR language tag."""
+    global _language_identifier
+    if sum(character.isalpha() for character in text) < int(os.getenv("STT_LANGID_MIN_CHARS", "40")):
+        return None
+    with _language_lock:
+        if _language_identifier is None:
+            from langid.langid import LanguageIdentifier, model
+
+            _language_identifier = LanguageIdentifier.from_modelstring(model, norm_probs=True)
+        code, probability = _language_identifier.classify(text[:2000])
+    if probability < float(os.getenv("STT_LANGID_MIN_PROB", "0.95")):
+        return None
+    return canonical_language(code)
+
+
+async def resolve_language(source: str, detected: str | None, text: str) -> tuple[str | None, str | None]:
+    if detected is not None:
+        return detected, "asr_tag" if source == "auto" else "selected"
+    if source == "auto":
+        language = await asyncio.to_thread(detect_text_language, text)
+        return language, "text_model" if language is not None else None
+    return None, None
 
 
 def split_text(text: str, max_chars: int = 300) -> list[str]:
@@ -111,13 +158,21 @@ class TranslationSession:
         self.finished.clear()
         self.changed.set()
 
+    def set_source(self, source: str | None) -> None:
+        if source in LANGUAGES and source != self.source:
+            self.source = source
+            self.cache = []
+            self.generation += 1
+            self.finished.clear()
+            self.changed.set()
+
     async def run(self) -> None:
         last_started = 0.0
         loop = asyncio.get_running_loop()
         while not self.closed:
             await self.changed.wait()
             self.changed.clear()
-            if not self.enabled or not self.text.strip():
+            if not self.enabled or not self.text.strip() or self.source not in LANGUAGES:
                 self.completed_revision = self.revision
                 self.finished.set()
                 continue
@@ -157,6 +212,8 @@ class TranslationSession:
                     self.finished.set()
 
     async def flush(self, timeout: float = 30) -> None:
+        if self.enabled and self.text.strip() and self.source not in LANGUAGES:
+            raise ValueError("Chưa phát hiện được ngôn ngữ để dịch. Hãy chọn ngôn ngữ nguồn và thử lại.")
         if self.enabled:
             await asyncio.wait_for(self.finished.wait(), timeout=timeout)
 

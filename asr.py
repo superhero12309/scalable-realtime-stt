@@ -170,6 +170,7 @@ class StreamState:
     resampler: Any = None
     encoded_frames: int = 0
     language: str = "en-US"
+    detected_language: str | None = None
 
 
 @dataclass
@@ -192,6 +193,8 @@ class StreamingTranscriber(FileTranscriber):
 
         prompts = self.model.cfg.model_defaults.get("prompt_dictionary", {}) if hasattr(self.model, "set_inference_prompt") else {}
         self.languages = {key: value[0] for key, value in LANGUAGES.items() if key in prompts or (not prompts and key == "en-US")}
+        if "auto" in prompts:
+            self.languages = {"auto": "Tự phát hiện", **self.languages}
         left_context = 56 if prompts else 70
         if lookahead is None:
             lookahead = 3 if prompts else 1
@@ -249,7 +252,8 @@ class StreamingTranscriber(FileTranscriber):
             raise ValueError("Input sample rate must be between 8000 and 192000 Hz.")
         if language not in self.languages:
             raise ValueError(f"Unsupported ASR language: {language}")
-        state = StreamState(waveform=np.empty(0, dtype=np.float32), language=language)
+        state = StreamState(waveform=np.empty(0, dtype=np.float32), language=language,
+                            detected_language=language if language != "auto" else None)
         state.encoder_cache = self.model.encoder.get_initial_cache_state(batch_size=1)
         if sample_rate != SAMPLE_RATE:
             state.resampler = soxr.ResampleStream(sample_rate, SAMPLE_RATE, 1, dtype="float32")
@@ -326,6 +330,7 @@ class StreamingTranscriber(FileTranscriber):
             if final:
                 state.stopped = True
                 outputs[index].append({"type": "final", "text": state.transcript, "step": state.steps,
+                                       "detected_language": state.detected_language,
                                        "audio_processed_s": state.encoded_frames * self.hop / SAMPLE_RATE})
         return outputs
 
@@ -355,6 +360,7 @@ class StreamingTranscriber(FileTranscriber):
     def _infer_chunks(self, chunks: list[ReadyChunk]) -> list[dict[str, Any]]:
         """Pack caches on their batch axes; one encoder + RNN-T call per group."""
         import torch
+        from translation import detect_language_tag
 
         lengths = torch.tensor([chunk.signal.shape[-1] for chunk in chunks], device=self.device, dtype=torch.long)
         max_length = int(lengths.max().item())
@@ -398,6 +404,8 @@ class StreamingTranscriber(FileTranscriber):
             state = chunk.state
             state.encoder_cache = (channel[:, index : index + 1].clone(), temporal[:, index : index + 1].clone(), cache_lengths[index : index + 1].clone())
             state.hypotheses = [hypotheses[index]]
+            if state.detected_language is None:
+                state.detected_language = detect_language_tag(hypotheses[index].text)
             state.transcript = re.sub(r"<[a-z]{2,3}-[A-Z]{2}>", "", hypotheses[index].text).strip()
             taken = state.features[:, :, :chunk.consumed]
             history = taken if state.feature_history is None else torch.cat((state.feature_history, taken), dim=-1)
@@ -407,6 +415,7 @@ class StreamingTranscriber(FileTranscriber):
             state.encoded_frames += chunk.consumed
             self.processed_audio_s += chunk.consumed * self.hop / SAMPLE_RATE
             updates.append({"type": "partial", "text": state.transcript, "inference_ms": elapsed_ms,
+                            "detected_language": state.detected_language,
                             "gpu_ms": gpu_ms, "batch_size": len(chunks), "step": state.steps,
                             "audio_processed_s": state.encoded_frames * self.hop / SAMPLE_RATE})
         return updates

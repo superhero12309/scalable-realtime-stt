@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 import threading
 import unittest
 
-from translation import TranslationSession, split_text
+from translation import TranslationSession, detect_language_tag, detect_text_language, resolve_language, split_text
 
 
 class FakeTranslator:
@@ -90,6 +90,34 @@ class TranslationTests(unittest.IsolatedAsyncioTestCase):
         parts = split_text(text)
         self.assertTrue(all(len(part) <= 300 for part in parts))
         self.assertEqual("".join(parts), text)
+
+    def test_language_detection_uses_tags_and_normalizes_locales(self):
+        self.assertEqual(detect_language_tag("Hello. <en-GB>"), "en-US")
+        self.assertEqual(detect_language_tag("Xin chào. <vi-VN>"), "vi-VN")
+        self.assertEqual(detect_language_tag("Hello. <en-US> Xin chào. <vi-VN>"), "en-US")
+        self.assertIsNone(detect_language_tag("Xin chào, without a model tag"))
+
+    async def test_auto_waits_for_detection_before_translation(self):
+        self.session.source = "auto"
+        self.session.configure(True, "en-US")
+        self.session.update("Xin chào.")
+        await asyncio.wait_for(self.session.finished.wait(), 1)
+        self.assertEqual(self.engine.calls, [])
+        with self.assertRaisesRegex(ValueError, "Chưa phát hiện"):
+            await self.session.flush()
+        self.session.set_source("vi-VN")
+        await self.session.flush(timeout=2)
+        self.assertTrue(self.engine.calls)
+
+    def test_text_language_model_handles_missing_tags_without_guessing_short_text(self):
+        self.assertIsNone(detect_text_language("Hello"))
+        self.assertIsNone(detect_text_language("1234 ..."))
+        self.assertEqual(detect_text_language("Hôm nay chúng ta kiểm tra khả năng nhận dạng ngôn ngữ tiếng Việt trong video."), "vi-VN")
+        self.assertEqual(detect_text_language("This is an English sentence with enough words to identify the language reliably."), "en-US")
+
+    async def test_model_tag_has_priority_over_text_fallback(self):
+        language, method = await resolve_language("auto", "vi-VN", "This is an English sentence with enough words to identify its language.")
+        self.assertEqual((language, method), ("vi-VN", "asr_tag"))
 
 
 if __name__ == "__main__":

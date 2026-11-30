@@ -24,28 +24,59 @@
     .panels section { min-width: 0; }
     .panels .transcript { margin-top: 8px; }
     #translation-status { font-size: .9rem; color: #576f78; }
+    .media-card { margin-top: 38px; padding-top: 24px; border-top: 1px solid #c7d6d9; }
+    .media-card label { display: block; margin: 16px 0 6px; }
+    .media-card input[type=url], textarea { box-sizing: border-box; width: 100%; padding: 12px; border: 1px solid #bacacb; border-radius: 8px; font: inherit; }
+    textarea { line-height: 1.6; resize: vertical; background: white; color: inherit; }
+    progress { width: 100%; margin-bottom: 12px; }
+    #detected-language, #media-language { color: #376d68; font-size: .9rem; }
+    summary { cursor: pointer; font-weight: 650; font-size: 1.15rem; margin-top: 24px; }
   </style>
 </head>
 <body>
   <div class="label">Nemotron · Streaming RNN-T · Multilingual</div>
   <h1>Live Speech to Text</h1>
-  <p>Chép lời đa ngôn ngữ từ microphone hoặc âm thanh tab. Bật dịch để xem bản dịch song song.</p>
+  <p>Chép lời từ microphone, tab, video hoặc audio. Tự phát hiện ngôn ngữ và tùy chọn dịch song song.</p>
   <div class="settings">
     <label>Ngôn ngữ nói <select id="language" aria-label="Ngôn ngữ nói"></select></label>
     <label><input type="checkbox" id="translate"> Bật dịch</label>
     <label>Dịch sang <select id="target-language" aria-label="Dịch sang" disabled></select></label>
   </div>
+  <details id="live-section" open><summary>Thu âm trực tiếp</summary>
   <div class="controls">
     <button id="mic">Start Microphone</button>
     <button id="tab">Share Tab Audio</button>
     <button id="stop" disabled>Stop</button>
   </div>
   <div id="status" role="status" aria-live="polite">Sẵn sàng kết nối.</div>
+  <div id="detected-language"></div>
   <div class="panels">
     <section><h2>Bản gốc</h2><div class="transcript" aria-label="Transcript"><span id="final"></span><span id="partial"></span></div></section>
     <section id="translation-panel" hidden><h2>Bản dịch</h2><div class="transcript" aria-label="Translation"><span id="translated-final"></span><span id="translated-partial"></span></div><p id="translation-status" role="status"></p></section>
   </div>
   <p class="hint">Dùng Chrome hoặc Edge trên localhost. Khi chia sẻ tab, chọn một tab và bật “Share tab audio”. Khả năng chia sẻ âm thanh phụ thuộc trình duyệt và quyền truy cập.</p>
+  </details>
+  <section class="media-card">
+    <h2>Tạo transcript cho video / audio</h2>
+    <p>Dùng ngôn ngữ nói và tùy chọn dịch ở trên. Chọn “Tự phát hiện” để model nhận diện ngôn ngữ.</p>
+    <label for="media-file">Tải file lên</label>
+    <input id="media-file" type="file" accept="video/*,audio/*,.mkv,.flac,.m4a">
+    <label for="media-url">Hoặc URL trực tiếp tới MP4/audio</label>
+    <input id="media-url" type="url" placeholder="https://example.com/video.mp4">
+    <p id="media-help" class="hint">Hỗ trợ file media trực tiếp; không dùng link trang YouTube/Facebook hoặc playlist.</p>
+    <div class="controls"><button id="media-submit" disabled>Tạo transcript</button><button id="media-cancel" disabled>Hủy xử lý</button></div>
+    <p id="media-status" role="status" aria-live="polite"></p>
+    <progress id="media-progress" max="100" value="0" hidden></progress>
+    <p id="media-language"></p>
+    <label for="media-text">Bản chép lời video</label>
+    <textarea id="media-text" rows="8" readonly placeholder="Transcript sẽ xuất hiện ở đây."></textarea>
+    <button id="media-download" disabled>Tải transcript .txt</button>
+    <div id="media-translation-panel" hidden>
+      <label for="media-translation">Bản dịch video</label>
+      <textarea id="media-translation" rows="6" readonly></textarea>
+      <button id="media-download-translation" disabled>Tải bản dịch .txt</button>
+    </div>
+  </section>
 <script>
   const FRAME_MS = 80;
   const MAX_PENDING_AUDIO_SECONDS = 2;
@@ -62,12 +93,25 @@
   const status = document.querySelector('#status');
   const finalText = document.querySelector('#final');
   const partialText = document.querySelector('#partial');
+  const detectedLabel = document.querySelector('#detected-language');
+  const mediaFile = document.querySelector('#media-file');
+  const mediaUrl = document.querySelector('#media-url');
+  const mediaSubmit = document.querySelector('#media-submit');
+  const mediaCancel = document.querySelector('#media-cancel');
+  const mediaStatus = document.querySelector('#media-status');
+  const mediaProgress = document.querySelector('#media-progress');
+  const mediaText = document.querySelector('#media-text');
+  const mediaTranslation = document.querySelector('#media-translation');
+  const mediaLanguage = document.querySelector('#media-language');
+  let mediaBusy = false, mediaController, languageNames = {}, maxMediaMb = 500;
   let capture, context, source, recorder, socket, stopping = false, flushResolve, generation = 0, finalReceived = false;
 
   function buttons(recording) {
-    micButton.disabled = tabButton.disabled = recording;
+    micButton.disabled = tabButton.disabled = Boolean(recording || mediaBusy);
     stopButton.disabled = !recording;
-    languageSelect.disabled = Boolean(recording);
+    languageSelect.disabled = Boolean(recording || mediaBusy);
+    mediaSubmit.disabled = Boolean(recording || mediaBusy);
+    mediaFile.disabled = mediaUrl.disabled = Boolean(recording || mediaBusy);
   }
   async function release() {
     if (capture) capture.getTracks().forEach(track => track.stop());
@@ -82,12 +126,14 @@
     }
   }
   async function start(tabAudio) {
+    document.querySelector('#live-section').open = true;
     const recordingGeneration = ++generation;
     buttons(true);
     stopping = false;
     finalReceived = false;
     partialText.textContent = '';
     translatedPartial.textContent = '';
+    detectedLabel.textContent = languageSelect.value === 'auto' ? 'Đang chờ model phát hiện ngôn ngữ…' : `Ngôn ngữ: ${languageNames[languageSelect.value]}`;
     translationStatus.textContent = translateToggle.checked ? 'Bản dịch sẽ cập nhật theo đoạn, có thể chậm hơn bản gốc.' : '';
     try {
       if (!navigator.mediaDevices || !window.AudioWorkletNode) throw Error('Cần trình duyệt hỗ trợ AudioWorklet và localhost/HTTPS.');
@@ -110,6 +156,7 @@
           if (recordingGeneration !== generation) return;
           const message = JSON.parse(data);
           if (message.type === 'ready') { clearTimeout(timer); resolve(); }
+          if (message.detected_language) detectedLabel.textContent = `Ngôn ngữ: ${languageNames[message.detected_language] || message.detected_language}${message.language_detection === 'text_model' ? ' (nhận diện từ văn bản)' : ''}`;
           if (message.type === 'partial') {
             partialText.textContent = message.text;
             status.textContent = `Đang nhận dạng · chunk ${message.step} · ${message.inference_ms.toFixed(1)} ms suy luận`;
@@ -201,12 +248,110 @@
   micButton.disabled = tabButton.disabled = true;
   fetch('/languages').then(response => { if (!response.ok) throw Error('Không tải được danh sách ngôn ngữ.'); return response.json(); })
     .then(config => {
+      languageNames = {...config.sources, ...config.targets};
       for (const [code, name] of Object.entries(config.sources)) languageSelect.add(new Option(name, code));
       for (const [code, name] of Object.entries(config.targets)) targetSelect.add(new Option(name, code));
       languageSelect.value = config.default_source;
       targetSelect.value = config.default_target;
+      maxMediaMb = config.media_max_mb || 500;
+      document.querySelector('#media-help').textContent = `Tối đa ${maxMediaMb} MB, ${config.media_max_minutes || 60} phút. Chỉ dùng URL file trực tiếp, không dùng link trang xem video hoặc playlist.`;
       micButton.disabled = tabButton.disabled = false;
+      mediaSubmit.disabled = false;
     }).catch(error => { status.textContent = error.message; });
+
+  mediaFile.onchange = () => { if (mediaFile.files.length) mediaUrl.value = ''; };
+  mediaUrl.oninput = () => { if (mediaUrl.value.trim()) mediaFile.value = ''; };
+  mediaCancel.onclick = () => mediaController?.abort();
+
+  function downloadText(text, filename) {
+    const url = URL.createObjectURL(new Blob(['\uFEFF', text], {type: 'text/plain;charset=utf-8'}));
+    const link = document.createElement('a');
+    link.href = url; link.download = filename; link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+  document.querySelector('#media-download').onclick = () => downloadText(mediaText.value, 'transcript.txt');
+  document.querySelector('#media-download-translation').onclick = () => downloadText(mediaTranslation.value, 'translation.txt');
+
+  mediaSubmit.onclick = async () => {
+    const file = mediaFile.files[0], url = mediaUrl.value.trim();
+    if (!file && !url) { mediaStatus.textContent = 'Hãy chọn file hoặc nhập URL media trực tiếp.'; return; }
+    if (file && file.size > maxMediaMb * 1024 * 1024) { mediaStatus.textContent = 'File vượt giới hạn dung lượng.'; return; }
+    if (url && !mediaUrl.checkValidity()) { mediaUrl.reportValidity(); return; }
+    const form = new FormData();
+    if (file) form.append('file', file); else form.append('url', url);
+    form.append('language', languageSelect.value);
+    form.append('translate', String(translateToggle.checked));
+    form.append('target_language', targetSelect.value);
+    mediaBusy = true;
+    document.querySelector('#live-section').open = false;
+    buttons(false);
+    translateToggle.disabled = targetSelect.disabled = true;
+    mediaCancel.disabled = false;
+    mediaText.value = mediaTranslation.value = '';
+    document.querySelector('#media-translation-panel').hidden = true;
+    document.querySelector('#media-download').disabled = document.querySelector('#media-download-translation').disabled = true;
+    mediaProgress.hidden = false; mediaProgress.removeAttribute('value');
+    mediaLanguage.textContent = '';
+    mediaStatus.textContent = file ? 'Đang tải file lên…' : 'Đang kết nối URL…';
+    mediaController = new AbortController();
+    let completed = false;
+    function update(message) {
+      if (message.type === 'error') throw Error(message.message);
+      if (message.type === 'status') {
+        const labels = {download: 'Đang tải media từ URL…', extract: 'Đang tách âm thanh…', translation: 'Đang dịch transcript…'};
+        mediaStatus.textContent = labels[message.stage] || 'Đang xử lý…';
+      }
+      if (message.type === 'progress') {
+        mediaProgress.value = 100 * message.processed_seconds / message.duration_seconds;
+        mediaStatus.textContent = `Đang nhận dạng: ${message.processed_seconds.toFixed(1)} / ${message.duration_seconds.toFixed(1)} giây audio`;
+        mediaText.value = message.preview;
+      }
+      if (message.language) mediaLanguage.textContent = `Ngôn ngữ: ${languageNames[message.language] || message.language}`;
+      if (message.type === 'transcript' || message.type === 'result') {
+        mediaText.value = message.text;
+        document.querySelector('#media-download').disabled = !message.text;
+        mediaProgress.value = 100;
+        mediaLanguage.textContent = message.language ? `Ngôn ngữ: ${languageNames[message.language] || message.language}${message.language_detection === 'text_model' ? ' (nhận diện từ văn bản)' : ''}` : 'Model chưa xác định được ngôn ngữ.';
+      }
+      if (message.type === 'result') {
+        completed = true;
+        mediaStatus.textContent = message.text ? 'Đã hoàn tất transcript.' : 'Đã hoàn tất; model không nhận được lời nói.';
+        if (message.translation !== null) {
+          document.querySelector('#media-translation-panel').hidden = false;
+          mediaTranslation.value = message.translation;
+          document.querySelector('#media-download-translation').disabled = !message.translation;
+        }
+        if (message.translation_error) mediaStatus.textContent += ` Bản dịch: ${message.translation_error}`;
+      }
+    }
+    try {
+      const response = await fetch('/media/transcribe', {method: 'POST', body: form, signal: mediaController.signal});
+      if (!response.ok) { const error = await response.json(); throw Error(error.detail || 'Không xử lý được file.'); }
+      const reader = response.body.getReader(), decoder = new TextDecoder();
+      let buffered = '';
+      while (true) {
+        const {done, value} = await reader.read();
+        buffered += decoder.decode(value, {stream: !done});
+        let end;
+        while ((end = buffered.indexOf('\n')) !== -1) {
+          const line = buffered.slice(0, end); buffered = buffered.slice(end + 1);
+          if (line.trim()) update(JSON.parse(line));
+        }
+        if (done) break;
+      }
+      if (buffered.trim()) update(JSON.parse(buffered));
+      if (!completed) throw Error('Kết nối đóng trước khi hoàn tất transcript.');
+    } catch (error) {
+      mediaController?.abort();
+      mediaStatus.textContent = error.name === 'AbortError' ? 'Đã hủy xử lý.' : error.message;
+    } finally {
+      mediaBusy = false; mediaController = undefined;
+      if (!completed) mediaProgress.hidden = true;
+      buttons(false);
+      translateToggle.disabled = false; targetSelect.disabled = !translateToggle.checked;
+      mediaCancel.disabled = true;
+    }
+  };
 </script>
 </body>
 </html>

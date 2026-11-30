@@ -167,7 +167,7 @@ class WebSocketTests(unittest.IsolatedAsyncioTestCase):
     @unittest.skipUnless(os.getenv("STT_TEST_TRANSLATION") == "1", "set STT_TEST_TRANSLATION=1 for real NLLB inference")
     async def test_real_translation_alongside_original(self) -> None:
         audio, _ = load_audio(Path("results/jfk.flac"))
-        socket, session_id = await self.connect(language="en-US", translate=True, target_language="vi-VN")
+        socket, session_id = await self.connect(language="auto", translate=True, target_language="vi-VN")
         updates = []
 
         async def receive():
@@ -190,6 +190,7 @@ class WebSocketTests(unittest.IsolatedAsyncioTestCase):
         original = [update for update in updates if update["type"] == "final"][-1]
         translated = [update for update in updates if update["type"] == "translation"][-1]
         self.assertIn("fellow americans", original["text"].lower())
+        self.assertEqual(original["detected_language"], "en-US")
         self.assertEqual(translated["target_language"], "vi-VN")
         self.assertTrue(any(ord(character) > 127 for character in translated["text"]))
 

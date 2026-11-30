@@ -3,8 +3,10 @@
 Ứng dụng dùng **NVIDIA Nemotron 3.5 ASR Streaming 0.6B**, kiến trúc
 cache-aware FastConformer + RNN-T. Giao diện hiện cho chọn 28 ngôn ngữ,
 trong đó có Việt, Anh, Trung, Nhật, Hàn, Pháp, Đức và Tây Ban Nha.
-Chọn đúng ngôn ngữ nói trước khi Start. Chưa hỗ trợ tự động phát hiện hoặc
-đổi ngôn ngữ nguồn giữa một phiên.
+Mặc định **Tự phát hiện**: ưu tiên tag ngôn ngữ của ASR; nếu thiếu tag lúc
+kết thúc, dùng bộ nhận diện văn bản langid dự phòng trên CPU. Ứng dụng
+hiển thị kết quả và dùng ngôn ngữ đó cho phần dịch. Có thể chọn nguồn thủ công khi
+auto chưa nhận ra hoặc nhận sai. Chế độ này có trên cả live và video/audio.
 
 Tùy chọn **Bật dịch** dùng NLLB-200 distilled 600M để dịch văn bản song song.
 Ngôn ngữ đích mặc định là **English**, có thể đổi. Tắt dịch thì không tạo
@@ -16,6 +18,9 @@ Microphone / tab → AudioWorklet PCM → WebSocket → resample liên tục
   → features có overlap → encoder cache + RNN-T hypothesis → bản gốc
                                                         ↓ khi bật dịch
                                          worker CPU NLLB → bản dịch
+
+Upload / URL file → FFmpeg mono 16 kHz → cùng scheduler và model ASR
+                                      → transcript → tải .txt / tùy chọn dịch
 ```
 
 ## Cài và chạy trên máy này
@@ -35,6 +40,46 @@ Chọn **Ngôn ngữ nói**, nhấn **Start Microphone** hoặc **Share Tab Audi
 Muốn dịch, tích **Bật dịch** và chọn **Dịch sang**. Có thể bật/tắt dịch và
 đổi đích ngay trong lúc thu. Khi Stop, bản gốc được gửi trước, sau đó chờ
 bản dịch cuối tối đa 30 giây rồi đóng phiên.
+
+## Tạo script / bản chép lời cho video
+
+1. Chọn **Tự phát hiện** (mặc định), hoặc chỉ định ngôn ngữ nói. Nếu muốn
+   bản dịch, tích **Bật dịch** và chọn đích; mặc định là English.
+2. Trong mục **Tạo transcript cho video / audio**, chọn file hoặc dán
+   **URL HTTP(S) trỏ trực tiếp tới MP4/audio**.
+3. Nhấn **Tạo transcript**. App hiện tiến độ tách âm thanh và nhận dạng,
+   ngôn ngữ model nhận ra, rồi trả bản chép lời đầy đủ.
+4. Nhấn **Tải transcript .txt**; nếu bật dịch, có thêm bản dịch và nút tải
+   bản dịch. Có thể nhấn **Hủy xử lý** để ngắt tác vụ.
+
+Hỗ trợ các container phổ biến như MP4/M4A, WebM/MKV, AVI, MP3, WAV, FLAC,
+OGG/AAC qua FFmpeg. Video phải có audio track. URL phải là file công khai,
+không cần đăng nhập; không phải link trang xem YouTube/Facebook, playlist
+HLS/DASH hoặc địa chỉ localhost/mạng nội bộ. Redirect cũng được kiểm tra.
+Chưa hỗ trợ tải video từ các nền tảng hoặc nội dung DRM.
+
+Mặc định tối đa **500 MB, 60 phút**, một video đang xử lý mỗi server. Phiên
+video dùng chung giới hạn `STT_MAX_SESSIONS` với live. Các phiên live khác
+vẫn dùng scheduler chung. File gốc/audio tạm được xóa khi hoàn tất, lỗi hoặc
+hủy; transcript `.txt` được tạo trong browser, không lưu vào database.
+
+API trả NDJSON theo tiến độ; ví dụ chạy được với mẫu audio công khai:
+
+```bash
+curl -N -F 'url=https://raw.githubusercontent.com/openai/whisper/main/tests/jfk.flac' -F language=auto http://localhost:8000/media/transcribe
+curl -N -F 'file=@/path/to/video.mp4' -F language=auto -F translate=true -F target_language=en-US http://localhost:8000/media/transcribe
+```
+
+Auto ưu tiên tag do Nemotron sinh. Khi thiếu tag ở cuối phiên, langid
+phân loại đoạn văn bản đầu (tối đa 2000 ký tự), yêu cầu tối thiểu 40 chữ
+cái và normalized score >=0.95. Đây là điểm của classifier văn bản, không
+phải độ tin cậy âm thanh đã hiệu chỉnh; không hiển thị thành phần trăm
+chính xác. Giao diện ghi rõ khi nhận diện dựa trên văn bản. Tag hợp lệ đầu
+tiên được giữ làm nguồn; có thể cần nghe hết một câu. Im lặng/đoạn quá ngắn
+hoặc ngôn ngữ ngoài danh sách vẫn có thể chưa xác định được.
+Khi chưa biết nguồn, dịch sẽ chờ và báo rõ nếu vẫn chưa xác định lúc kết
+thúc, nhưng bản gốc vẫn được trả. Chưa bảo đảm dịch đúng video nói trộn
+nhiều ngôn ngữ; có thể chọn nguồn thủ công để xử lý một ngôn ngữ chính.
 
 Chia sẻ tab: dùng Chrome/Edge, chọn một tab đang phát audio và bật **Share
 tab audio** trong hộp chọn. Trình duyệt phải cấp audio track. Không có
@@ -83,6 +128,13 @@ không dùng nhiều Uvicorn workers vì sẽ nhân bản model.
 | `STT_MAX_FRAME_SECONDS` | `0.5` | Giới hạn gói PCM |
 | `STT_IDLE_TIMEOUT` | `120` | Ngắt phiên không gửi dữ liệu (s) |
 | `STT_HOST` / `STT_PORT` | `127.0.0.1` / `8000` | Địa chỉ server |
+| `STT_MAX_MEDIA_MB` | `500` | Dung lượng tối đa file upload hoặc tải từ URL |
+| `STT_MAX_MEDIA_SECONDS` | `3600` | Thời lượng audio/video tối đa |
+| `STT_DOWNLOAD_TIMEOUT` | `180` | Timeout toàn bộ lượt tải URL (s) |
+| `STT_DECODE_TIMEOUT` | `300` | Timeout FFmpeg (s) |
+| `STT_FFMPEG` | `ffmpeg` | Đường dẫn executable nếu không nằm trong PATH |
+| `STT_LANGID_MIN_CHARS` | `40` | Số chữ cái tối thiểu cho text-language fallback |
+| `STT_LANGID_MIN_PROB` | `0.95` | Ngưỡng score nội bộ của langid |
 
 Model mới mặc định dùng chunk 320 ms, left context 56. Dù model card liệt
 kê right context 1, config checkpoint thực tế không liệt kê nó trong các
@@ -101,7 +153,8 @@ preemphasis; không tính lại toàn bộ audio và không reset cache theo chu
 Scheduler FIFO giữ tối đa một tác vụ đang chờ mỗi phiên. Batch chỉ gồm
 các chunk tương thích về first/final flags **và ngôn ngữ nguồn**. Prompt
 của NeMo là model-global, nên không được ghép hai ngôn ngữ khác nhau vào
-một model call. Các nhóm được xử lý trên cùng worker GPU, thay prompt trước
+một model call khi chọn nguồn cụ thể. Các phiên `auto` dùng cùng prompt auto.
+Các nhóm được xử lý trên cùng worker GPU, thay prompt trước
 model call. Cache tensors được pack/split trên batch axis; encoder và
 RNN-T thực sự chạy một lần trên tensor batch mỗi nhóm.
 
@@ -129,7 +182,8 @@ lặng, diarization, dịch giọng nói đầu ra, database, authentication ho�
 | `asr.py` | Nạp NeMo, resample/features, cache, language prompt, inference/batching |
 | `app.py` | FastAPI, WebSocket, phiên, giao thức tùy chọn dịch |
 | `scheduler.py` | Queue có giới hạn, FIFO, deadline, backpressure |
-| `translation.py` | Danh sách locale, NLLB CPU và coalescing/revision bản dịch |
+| `translation.py` | Locale/language-ID, NLLB CPU và coalescing/revision bản dịch |
+| `media.py` | Giới hạn upload/download, URL công khai, FFmpeg và nhận dạng file qua scheduler |
 | `static/index.html` | Giao diện, chọn ngôn ngữ, capture controls, hai cột văn bản |
 | `static/worklet.js` | Thu PCM, gộp kênh, flush khi dừng |
 | `benchmark.py` | Client phát audio ở tốc độ thật và xuất số đo JSON/Markdown |
@@ -140,12 +194,55 @@ lặng, diarization, dịch giọng nói đầu ra, database, authentication ho�
 ```bash
 python -m unittest discover -s tests -v
 # Bật model thật và app.py ở terminal khác; cần results/jfk.flac.
-STT_TEST_MODEL=1 STT_TEST_SERVER=1 STT_TEST_TRANSLATION=1 python -m unittest discover -s tests -v
+STT_TEST_SERVER=1 STT_TEST_TRANSLATION=1 STT_TEST_MEDIA=1 python -m unittest discover -s tests -v
+# Nhóm GPU nạp model riêng: dừng app.py trước để tránh giữ hai bản model trên GPU 8 GB.
+STT_TEST_MODEL=1 python -m unittest discover -s tests -p test_streaming.py -v
 # File inference với language prompt:
 python asr.py /path/to/vietnamese.wav --language vi-VN --device cuda --warmup
 ```
 
-Kiểm chứng bản đa ngôn ngữ ngày 01/12/2026:
+Test media cần FFmpeg, mẫu JFK bên dưới và Internet cho test URL công khai.
+Test tự tạo MP4 từ mẫu này trong thư mục tạm và kiểm tra thật bằng model.
+Nhóm không có cờ môi trường tương ứng được báo skip rõ ràng.
+Để kiểm tra riêng video tiếng Việt, cung cấp fixture có lời nói Việt:
+
+```bash
+STT_TEST_MEDIA=1 STT_VI_AUDIO=/path/to/vietnamese.wav python -m unittest discover -s tests -p test_media_api.py -k vietnamese -v
+```
+
+Kiểm chứng tính năng auto/video ngày 01/12/2026:
+
+- Model thật tự phát hiện đúng `en-US` với JFK và `vi-VN` với FLEURS; giữ
+  cache liên tục. Kết quả: `results/auto-language.json`.
+- Mẫu FLEURS sau khi nén AAC thành MP4 có một lượt ASR không phát tag dù
+  transcript vẫn là tiếng Việt. Đã thêm text-language fallback để trường
+  hợp này vẫn nhận ra nguồn và dịch; kết quả thiếu tag ban đầu được giữ
+  ở `results/vi-video-missing-tag.log`. Sau sửa, test MP4 Việt → auto `vi-VN`
+  → bản dịch English đã đạt; log `results/vi-video-regression.log`, kết quả
+  thực `results/vi-video-result.json`.
+- API thật đã qua upload MP4 → auto English → transcript/bản dịch Việt,
+  URL audio công khai, file không audio, URL nội bộ, form sai, hủy và gửi
+  lại. Các lượt lỗi/hủy đều giải phóng slot và queue.
+- Unit test kiểm tra giới hạn body kể cả chunked, dung lượng tải URL,
+  redirect tới host riêng, HTML, resample/downmix FFmpeg, file hỏng và quá
+  thời lượng. Lỗi ổ đĩa cũng không giữ lại slot xử lý video.
+- Chrome đã qua upload, URL, nội dung TXT tải xuống khớp transcript,
+  hủy tác vụ, và microphone giả lập với auto English; không JavaScript
+  error. Ảnh: `results/browser-media.png`. Kiểm tra thêm video Việt đã hiện
+  đúng nhãn “Tiếng Việt (nhận diện từ văn bản)” và bản dịch English,
+  không JavaScript error (`results/browser-vi-video.png`).
+- Nhóm API/unit/live sau khi thêm fallback: 41 test đạt, năm test GPU
+  nạp model riêng được báo skip trong lượt 46 test. Log:
+  `results/video-final-tests-with-fallback.log`. Nhóm ổ đĩa/FFmpeg có tám
+  test đạt (`results/media-unit-tests.log`). Test video Việt với fixture
+  chạy riêng đã đạt; chưa kiểm thử auto của toàn bộ 28 ngôn ngữ.
+- Log nhóm API/unit/live trước fallback: `results/video-final-tests.log`; kiểm tra ổ đĩa
+  bổ sung: `results/media-unit-tests.log`. Các test GPU nạp model riêng
+  không chạy lại trong lượt API này; auto thực đã kiểm tra riêng như trên.
+  Lượt API chạy nhầm trước khi server ready có lỗi kết nối được giữ riêng
+  ở `results/media-api-startup-retry.log`; lượt sau ready đã chạy lại.
+
+Kiểm chứng bản đa ngôn ngữ trước khi thêm video (ngày 01/12/2026):
 
 - 24 kiểm thử audio/scheduler/logic dịch/API đạt trong lượt bật server và
   NLLB thật; năm kiểm thử GPU được báo skip trong lượt này. Log:
@@ -217,6 +314,7 @@ hoặc số user của model mới bằng những con số này.
 - [Nemotron 3.5 ASR: ngôn ngữ, cache-aware streaming, prompt và model card](https://huggingface.co/nvidia/nemotron-3.5-asr-streaming-0.6b)
 - [API prompt NeMo 3.0](https://github.com/NVIDIA-NeMo/NeMo/blob/v3.0.0/nemo/collections/asr/parts/mixins/mixins.py)
 - [NLLB-200 distilled 600M](https://huggingface.co/facebook/nllb-200-distilled-600M): model nghiên cứu, license CC-BY-NC-4.0; phù hợp phạm vi đồ án phi thương mại.
+- [langid.py](https://github.com/saffsd/langid.py): bộ nhận diện ngôn ngữ văn bản cục bộ, dùng dự phòng khi ASR chưa phát tag.
 - [Google FLEURS](https://huggingface.co/datasets/google/fleurs): nguồn mẫu tiếng Việt đã thử.
 
 Danh sách UI dựa trên nhóm transcription-ready/broad-coverage của model,
