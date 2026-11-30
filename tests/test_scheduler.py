@@ -2,7 +2,9 @@
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
+import gc
 import unittest
+import weakref
 
 from scheduler import FairScheduler, OverloadedError
 
@@ -70,6 +72,19 @@ class SchedulerTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(RuntimeError, "worker failed"):
                 await asyncio.wait_for(self.scheduler.submit("a", 1), timeout=1)
         self.assertFalse(self.scheduler.outstanding)
+
+    async def test_idle_worker_releases_completed_session_payload(self) -> None:
+        class Payload:
+            pass
+
+        self.scheduler.process_batch = lambda items: [[] for _ in items]
+        payload = Payload()
+        reference = weakref.ref(payload)
+        await self.scheduler.submit("a", payload)
+        del payload
+        await asyncio.sleep(0)
+        gc.collect()
+        self.assertIsNone(reference(), "idle scheduler retained a completed session")
 
 
 if __name__ == "__main__":

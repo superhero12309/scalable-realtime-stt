@@ -112,6 +112,11 @@ class FairScheduler:
             finally:
                 for job in jobs:
                     self.outstanding.discard(job.session_id)
+                # An idle coroutine retains its local variables across await.
+                # Release the last batch so disconnected sessions can be freed.
+                jobs.clear()
+                del job
+                results = None
         while self.ready:
             job = self.ready.popleft()
             self.outstanding.discard(job.session_id)
