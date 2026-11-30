@@ -15,6 +15,7 @@ from fastapi.staticfiles import StaticFiles
 import numpy as np
 
 from asr import DEFAULT_MODEL, StreamingTranscriber
+from scheduler import FairScheduler
 
 ROOT = Path(__file__).resolve().parent
 MAX_FRAME_SECONDS = float(os.getenv("STT_MAX_FRAME_SECONDS", "0.5"))
@@ -38,8 +39,16 @@ async def lifespan(app: FastAPI):
                 lookahead=int(os.getenv("STT_LOOKAHEAD", "1")),
             ),
         )
+        # Phase 3 starts in sequential mode. A batch of one is not GPU batching.
+        app.state.scheduler = FairScheduler(
+            lambda jobs: [app.state.engine.push_audio(*jobs[0])], worker,
+            max_batch_size=1, max_wait_ms=0, max_pending=MAX_SESSIONS,
+        )
+        app.state.scheduler.start()
         yield
     finally:
+        if hasattr(app.state, "scheduler"):
+            await app.state.scheduler.close()
         worker.shutdown(wait=True, cancel_futures=True)
 
 
@@ -56,7 +65,8 @@ def index() -> FileResponse:
 def health() -> dict:
     return {"ready": True, "active_sessions": len(app.state.active), "max_sessions": MAX_SESSIONS,
             "model": app.state.engine.checkpoint, "device": str(app.state.engine.device),
-            "batching": False}
+            "batching": False, "pending_jobs": len(app.state.scheduler.outstanding),
+            "rejected_jobs": app.state.scheduler.rejected}
 
 
 @app.websocket("/ws")
@@ -97,10 +107,10 @@ async def transcribe(websocket: WebSocket) -> None:
                     raise ValueError("Expected float32 PCM or a stop message.")
                 audio = np.empty(0, dtype=np.float32)
                 final = True
-            updates = await loop.run_in_executor(
-                app.state.worker, partial(app.state.engine.push_audio, stream, audio, final=final)
-            )
-            for update in updates:
+            result = await app.state.scheduler.submit(session_id, (stream, audio, final))
+            for update in result["updates"]:
+                update["queue_wait_ms"] = result["queue_wait_ms"]
+                update["processing_ms"] = result["processing_ms"]
                 update["session_id"] = session_id
                 await asyncio.wait_for(websocket.send_json(update), timeout=5)
             if final:
@@ -115,6 +125,7 @@ async def transcribe(websocket: WebSocket) -> None:
         except (WebSocketDisconnect, RuntimeError, asyncio.TimeoutError):
             pass
     finally:
+        app.state.scheduler.cancel(session_id)
         app.state.active.discard(session_id)
         # Dropping the only session reference releases waveform, caches and decoder state.
         stream = None

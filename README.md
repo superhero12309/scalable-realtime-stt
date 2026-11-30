@@ -20,7 +20,8 @@ kiểm tra âm thanh mà không tải model. `app.py` quản lý FastAPI, WebSoc
 vòng đời phiên. `static/index.html` là giao diện không framework;
 `static/worklet.js` thu âm PCM. `tests/test_streaming.py` kiểm tra model thật,
 `tests/test_websocket.py` kiểm tra server thật; cả hai nhóm cần bật riêng.
-Chưa cần `scheduler.py`: Phase 2 dùng một worker GPU tuần tự.
+`scheduler.py` giữ tối đa một tác vụ mỗi phiên và luân phiên FIFO giữa
+các phiên, dùng một worker GPU chung.
 
 ## Môi trường và cài đặt
 
@@ -222,6 +223,19 @@ Chưa có lệnh benchmark nhiều phiên ở Phase 1; không suy ra streaming l
 hay khả năng phục vụ nhiều người dùng từ bảng nhận dạng tệp phía trên.
 
 ## Nguồn API và giới hạn
+
+Scheduler hiện chạy tuần tự (`max_batch_size=1`, không đợi gom batch).
+Đây **không phải GPU batching**. Mỗi phiên chờ kết quả trước khi gửi tác vụ
+kế tiếp vào scheduler; tác vụ mới vào cuối hàng đợi nên không thể chen lên
+trước các phiên đang chờ. Scheduler có giới hạn pending, hủy tác vụ còn
+trong queue khi client ngắt và truyền lỗi worker về đúng client. Năm unit
+test không tải model đã đạt trên cả Python Windows và WSL2, bao gồm lỗi
+worker và tiếp tục giải phóng phiên. Trường `queue_wait_ms` đo từ enqueue
+đến dispatch; `processing_ms` đo cả lượt xử lý worker, không phải GPU thuần.
+
+```bash
+python -m unittest discover -s tests -p test_scheduler.py -v
+```
 
 - [Checkpoint tiếng Anh và hướng dẫn chính thức](https://huggingface.co/nvidia/stt_en_fastconformer_hybrid_large_streaming_multi)
 - [Tài liệu mô hình NeMo](https://docs.nvidia.com/nemo-framework/user-guide/latest/nemotoolkit/asr/models.html)
