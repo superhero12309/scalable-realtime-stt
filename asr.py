@@ -1,4 +1,4 @@
-"""Phase 0: real NeMo RNN-T file inference and environment diagnostics."""
+"""NeMo RNN-T file inference, bounded live features, and native streaming caches."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ def check_environment() -> dict[str, Any]:
         "python": platform.python_version(),
         "executable": sys.executable,
     }
-    for package in ("torch", "torchaudio", "nemo_toolkit", "numpy", "scipy", "soundfile"):
+    for package in ("torch", "torchaudio", "nemo_toolkit", "numpy", "scipy", "soundfile", "cuda-python"):
         try:
             report[package] = importlib.metadata.version(package)
         except importlib.metadata.PackageNotFoundError:
@@ -204,6 +204,10 @@ class StreamingTranscriber(FileTranscriber):
         result = {"model_calls": self.model_calls, "model_items": self.model_items,
                   "max_model_batch": self.max_model_batch, "batch_histogram": dict(self.batch_histogram),
                   "gpu_time_ms": self.gpu_time_ms, "processed_audio_s": self.processed_audio_s}
+        decoder = getattr(self.model.decoding, "decoding", None)
+        computer = getattr(decoder, "decoding_computer", None)
+        graph_mode = getattr(computer, "cuda_graphs_mode", None)
+        result["decoder_cuda_graphs"] = str(graph_mode) if graph_mode is not None else "disabled"
         if self.device.type == "cuda":
             result.update({"allocated_mib": torch.cuda.memory_allocated(self.device) / 2**20,
                            "reserved_mib": torch.cuda.memory_reserved(self.device) / 2**20,

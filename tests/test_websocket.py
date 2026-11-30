@@ -140,6 +140,30 @@ class WebSocketTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await socket.close()
 
+    async def test_invalid_pcm_does_not_break_another_session(self) -> None:
+        bad_socket, _ = await self.connect()
+        good_socket, _ = await self.connect()
+        try:
+            await bad_socket.send(np.full(1600, np.nan, dtype="<f4").tobytes())
+            error = json.loads(await bad_socket.recv())
+            self.assertEqual(error["type"], "error")
+            await good_socket.send(np.zeros(1600, dtype="<f4").tobytes())
+            await good_socket.send(json.dumps({"type": "stop"}))
+            updates = [json.loads(message) async for message in good_socket]
+            self.assertEqual(updates[-1]["type"], "final")
+            self.assertEqual(updates[-1]["text"], "")
+        finally:
+            await bad_socket.close()
+            await good_socket.close()
+
+    async def test_invalid_start_configuration_is_rejected(self) -> None:
+        from websockets.asyncio.client import connect
+
+        async with connect("ws://127.0.0.1:8000/ws") as socket:
+            await socket.send("[]")
+            error = json.loads(await socket.recv())
+            self.assertEqual(error["type"], "error")
+
 
 if __name__ == "__main__":
     unittest.main()

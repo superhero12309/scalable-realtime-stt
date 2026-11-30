@@ -12,3 +12,6 @@ pyarrow==20.0.0
 soxr==1.0.0
 fastapi==0.115.12
 uvicorn[standard]==0.34.3
+websockets==15.0.1
+# NeMo's conditional CUDA-graph RNN-T decoder (same CUDA generation as torch).
+cuda-python==12.8.0

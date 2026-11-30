@@ -14,7 +14,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 import numpy as np
 
-from asr import DEFAULT_MODEL, StreamingTranscriber
+from asr import DEFAULT_MODEL, StreamingTranscriber, check_environment
 from scheduler import FairScheduler
 
 ROOT = Path(__file__).resolve().parent
@@ -51,6 +51,7 @@ async def lifespan(app: FastAPI):
             max_wait_ms=MAX_WAIT_MS if BATCHING else 0, max_pending=MAX_SESSIONS,
         )
         app.state.scheduler.start()
+        app.state.environment = check_environment()
         yield
     finally:
         if hasattr(app.state, "scheduler"):
@@ -75,7 +76,7 @@ def health() -> dict:
             "max_wait_ms": app.state.scheduler.max_wait_ms,
             "pending_jobs": len(app.state.scheduler.outstanding),
             "rejected_jobs": app.state.scheduler.rejected, "rejected_sessions": app.state.rejected_sessions,
-            "metrics": app.state.engine.metrics()}
+            "metrics": app.state.engine.metrics(), "environment": app.state.environment}
 
 
 @app.post("/metrics/reset")

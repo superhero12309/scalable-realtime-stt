@@ -33,6 +33,8 @@
   <div class="transcript" aria-label="Transcript"><span id="final"></span><span id="partial"></span></div>
   <p class="hint">Dùng Chrome hoặc Edge trên localhost. Khi chia sẻ tab, chọn một tab và bật “Share tab audio”. Khả năng chia sẻ âm thanh phụ thuộc trình duyệt và quyền truy cập.</p>
 <script>
+  const FRAME_MS = 80;
+  const MAX_PENDING_AUDIO_SECONDS = 2;
   const micButton = document.querySelector('#mic');
   const tabButton = document.querySelector('#tab');
   const stopButton = document.querySelector('#stop');
@@ -104,13 +106,13 @@
       });
       await ready;
       source = context.createMediaStreamSource(capture);
-      recorder = new AudioWorkletNode(context, 'pcm-recorder');
+      recorder = new AudioWorkletNode(context, 'pcm-recorder', {processorOptions: {frameMs: FRAME_MS}});
       const mute = context.createGain();
       mute.gain.value = 0;
       recorder.port.onmessage = ({data}) => {
         if (data === 'stopped') { if (flushResolve) flushResolve(); return; }
         if (socket.readyState !== WebSocket.OPEN) return;
-        if (socket.bufferedAmount > context.sampleRate * 4 * 2) {
+        if (socket.bufferedAmount > context.sampleRate * 4 * MAX_PENDING_AUDIO_SECONDS) {
           status.textContent = 'Máy chủ xử lý chậm: đã dừng để tránh tích lũy âm thanh.';
           stopping = true;
           socket.close(1000, 'backpressure');

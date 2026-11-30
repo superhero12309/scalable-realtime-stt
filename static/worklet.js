@@ -1,8 +1,9 @@
 /* Capture mono float32 at the AudioContext's actual sample rate. */
 class PCMRecorder extends AudioWorkletProcessor {
-  constructor() {
+  constructor({processorOptions = {}}) {
     super();
-    this.frame = new Float32Array(Math.round(sampleRate * 0.08));
+    this.frameSamples = Math.round(sampleRate * (processorOptions.frameMs || 80) / 1000);
+    this.frame = new Float32Array(this.frameSamples);
     this.used = 0;
     this.running = true;
     this.port.onmessage = ({data}) => {
@@ -23,7 +24,7 @@ class PCMRecorder extends AudioWorkletProcessor {
       this.frame[this.used++] = mono;
       if (this.used === this.frame.length) {
         this.port.postMessage(this.frame.buffer, [this.frame.buffer]);
-        this.frame = new Float32Array(Math.round(sampleRate * 0.08));
+        this.frame = new Float32Array(this.frameSamples);
         this.used = 0;
       }
     }

@@ -5,7 +5,8 @@ Dự án dùng NVIDIA NeMo FastConformer + RNN-T, ưu tiên kiểm chứng từn
 không tuyên bố hỗ trợ tiếng Việt. Tài liệu này viết bằng tiếng Việt.
 
 Đã kiểm chứng Phase 0, native cache-aware streaming, các phiên độc lập và
-**true GPU batching** dùng chung một model. Đang bổ sung benchmark scalability.
+**true GPU batching** dùng chung một model. Có client benchmark phát audio
+đúng tốc độ thực, tự dừng tăng tải khi vượt ngưỡng độ trễ hoặc bộ nhớ.
 
 ```text
 Tệp âm thanh → đọc/mono/resample 16 kHz → NeMo FastConformer → RNN-T → văn bản + RTF
@@ -22,6 +23,7 @@ vòng đời phiên. `static/index.html` là giao diện không framework;
 `tests/test_websocket.py` kiểm tra server thật; cả hai nhóm cần bật riêng.
 `scheduler.py` giữ tối đa một tác vụ mỗi phiên và luân phiên FIFO giữa
 các phiên, dùng một worker GPU chung.
+`benchmark.py` tạo các client WebSocket có pacing, đo và lưu JSON/Markdown.
 
 ## Môi trường và cài đặt
 
@@ -119,11 +121,11 @@ ffmpeg -i input.m4a -ac 1 -ar 16000 speech.wav
 
 1. Phase 1 (đã đạt): FastAPI/WebSocket, AudioWorklet và cache-aware streaming
    cho một người dùng; quyền tab audio cần kiểm tra thủ công.
-2. Phase 2: tách buffer/cache/hypothesis cho từng phiên, dùng chung model,
+2. Phase 2 (đã đạt): tách buffer/cache/hypothesis cho từng phiên, dùng chung model,
    worker GPU tuần tự; kiểm thử lần lượt hai rồi bốn người dùng.
 3. Phase 3 (đã đạt): scheduler công bằng, hàng đợi có giới hạn và true
    dynamic batching đã kiểm tra với hai/bốn trạng thái trong một model call.
-4. Phase 4: client phát âm thanh theo thời gian thực; tăng 1/2/4/8/16/32
+4. Phase 4 (đã đo): client phát âm thanh theo thời gian thực; tăng 1/2/4/8/16/32
    người dùng khi độ trễ và VRAM cho phép. Đo trung bình/P95 độ trễ, queue,
    RTF, throughput, bộ nhớ, quá tải và công bằng.
 
@@ -222,10 +224,130 @@ Tám kiểm thử audio/model đã đạt, bao gồm bốn phút audio silence c
 tốc với hơn 1000 bước suy luận, xác nhận audio/features/context có giới hạn
 và không reset cache. Đây là kiểm tra tính đúng, không phải benchmark real-time.
 
-Chưa có lệnh benchmark nhiều phiên ở Phase 1; không suy ra streaming latency
-hay khả năng phục vụ nhiều người dùng từ bảng nhận dạng tệp phía trên.
+## Benchmark (Phase 4)
 
-## Nguồn API và giới hạn
+Dùng hai terminal Ubuntu. Trong terminal server, chạy baseline tuần tự:
+
+```bash
+source ~/.venvs/scalable-stt/bin/activate
+cd '/mnt/d/CS232 - Concurrent Speech-to-text/scalable reatime_demo'
+STT_BATCHING=0 STT_MAX_SESSIONS=32 python app.py
+```
+
+Trong terminal client cùng thư mục/venv:
+
+```bash
+python benchmark.py results/jfk.flac --output results/benchmark-sequential.json
+```
+
+Dừng server bằng Ctrl+C, khởi động lại với batching rồi chạy client lại:
+
+```bash
+# Terminal server
+STT_BATCHING=1 STT_MAX_SESSIONS=32 python app.py
+# Terminal client
+python benchmark.py results/jfk.flac --output results/benchmark-batched.json
+```
+
+Danh sách mặc định là 1/2/4/8/16/32 người dùng, tăng theo thứ tự. Mỗi client
+gửi mono PCM 16 kHz theo mốc kết thúc frame 80 ms, không dump cả tệp ngay
+lập tức. Một coroutine nhận kết quả đồng thời với gửi. Đồng hồ client dùng
+`perf_counter`; tất cả phiên đã handshake trước khi bắt đầu pacing chung.
+Kết quả không bao gồm xin quyền browser, AudioWorklet hoặc resample từ
+48 kHz trong browser; các phần đó được kiểm thử riêng.
+
+Mỗi lượt có một giây silence warmup; counters reset trước từng mức tải.
+P95 transcript delay vượt 1000 ms, lỗi phiên, cleanup chưa xong hoặc peak
+reserved VRAM vượt 90% sẽ dừng tăng concurrency. Mức đang đo được hoàn tất
+trước khi dừng, để giữ cả số liệu về backlog. Có thể chọn ngưỡng khác bằng
+`--stop-p95-ms`; không coi 30 ms max-wait là cam kết latency toàn hệ thống.
+Client chờ drain tối đa 30 s sau khi gửi Stop (`--drain-timeout`).
+
+```bash
+# Bài chạy dài hơn: 66 giây mỗi phiên, phù hợp đánh giá ổn định hơn.
+python benchmark.py results/jfk.flac --repeat 6 --users 1 2 4 8 --output results/long-run.json
+python benchmark.py --help
+python -m pip freeze > results/environment-freeze.txt
+```
+
+Các giá trị được lưu trong JSON và bảng `.md` cùng tên:
+
+- `gpu_ms`: CUDA-event elapsed và `inference_ms`: wall time của model call;
+  tổng `server_after.metrics.gpu_time_ms` cộng đúng một lần mỗi batch.
+- `chunk_latency_ms`: enqueue request → hoàn tất worker; `queue_wait_ms`:
+  enqueue → dispatch. Có mean/P95 từ samples thực; queue ở đây không bao
+  gồm dữ liệu còn chờ trong TCP/WebSocket transport.
+- `transcript_latency_ms`: client nhận update trừ mốc playback của audio
+  watermark đã đưa qua model. Bao gồm frame/chunk buffering, lookahead,
+  transport, queue và model. Không phải word emission latency theo nhãn
+  thời gian từ vựng; blank/unchanged hypotheses vẫn là update được đo.
+- `gpu_compute_rtf`: tổng CUDA time / tổng audio đã xử lý. `wall_rtf`:
+  wall time / tổng audio; throughput là nghịch đảo wall RTF. Vì phát theo
+  thời gian thực, throughput một user xấp xỉ 1 dù GPU còn công suất.
+- Peak allocated/reserved là bộ nhớ **PyTorch allocator**, không bao gồm
+  desktop hoặc toàn bộ GPU driver/context. Active count được lấy sau khi
+  tất cả client kết nối, cùng limit và model-call histogram thực.
+- Lỗi/quá tải, số giây chưa xử lý, send lateness và transcript từng phiên.
+  Không âm thầm drop audio: `dropped_audio_chunks=0` chỉ khi lượt không lỗi;
+  nếu lỗi, trường này là `null` vì không suy đoán số chunk đã mất.
+- Jain fairness dùng audio throughput từng phiên; gần 1 nghĩa completion
+  throughput đồng đều. Cần xem thêm latency và samples từng phiên; fairness
+  tốt không đồng nghĩa hệ thống vẫn theo kịp realtime.
+
+Không suy ra streaming capacity từ RTF nhận dạng tệp Phase 0. Các phép đo
+dưới đây là một lượt ngắn với JFK 11 s mỗi user, FP32, right context 1,
+RTX 4060 Laptop/WSL2; không phải đánh giá WER hoặc capacity bền vững.
+`cuda-python==12.8.0` đã được thêm sau khi log NeMo báo thiếu conditional
+CUDA graph support; kiểm thử batch-vs-independent vẫn đạt sau thay đổi.
+Lượt sơ bộ không có bindings được giữ riêng ở `results/*-no-graphs.*`.
+
+Baseline tuần tự (ngày 01/12/2026):
+
+| Users | Chunk mean/P95 ms | Queue mean/P95 ms | Transcript mean/P95 ms | Audio s/wall s | GPU RTF | Peak allocated MiB | Fairness | Errors |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 37.3/62.3 | 0.0/0.0 | 109.8/135.7 | 0.99 | 0.2088 | 502.4 | 1.0000 | 0 |
+| 2 | 46.6/66.0 | 15.9/35.2 | 119.2/140.1 | 1.98 | 0.1690 | 505.0 | 1.0000 | 0 |
+| 4 | 82.5/166.8 | 50.2/123.5 | 178.9/369.5 | 3.75 | 0.1822 | 510.2 | 1.0000 | 0 |
+| 8 | 144.2/244.4 | 113.5/214.5 | 3770.4/6717.5 | 4.83 | 0.1695 | 520.6 | 1.0000 | 0 |
+
+Baseline dừng sau 8 users vì P95 6717.5 ms vượt ngưỡng 1000 ms; không đo
+16/32 ở chế độ này. Raw data ở `results/benchmark-sequential.json`.
+
+Dynamic batching, max batch 4, max wait 30 ms (cùng ngày):
+
+| Users | Chunk mean/P95 ms | Queue mean/P95 ms | Transcript mean/P95 ms | Audio s/wall s | GPU RTF | Peak allocated MiB | Fairness | Errors |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 74.3/93.5 | 31.2/31.6 | 147.1/166.9 | 0.99 | 0.2405 | 502.4 | 1.0000 | 0 |
+| 2 | 83.6/105.6 | 31.3/31.7 | 165.5/259.1 | 1.97 | 0.1431 | 554.0 | 1.0000 | 0 |
+| 4 | 47.9/74.4 | 0.5/1.0 | 123.1/149.4 | 3.97 | 0.0622 | 596.5 | 1.0000 | 0 |
+| 8 | 54.1/75.9 | 18.3/38.6 | 128.1/153.5 | 7.90 | 0.0440 | 596.0 | 1.0000 | 0 |
+| 16 | 97.5/149.7 | 61.0/113.2 | 391.1/603.2 | 15.02 | 0.0455 | 616.8 | 1.0000 | 0 |
+| 32 | 179.3/289.6 | 143.2/253.4 | 6005.3/11220.2 | 15.34 | 0.0448 | 658.5 | 1.0000 | 0 |
+
+Raw data ở `results/benchmark-batched.json`. Tất cả lượt có active count đúng
+số user, không lỗi, không drop, đủ audio watermark 11 s mỗi phiên; Jain
+fairness làm tròn là 1.0000. Max model batch ở chế độ tuần tự luôn là 1;
+ở chế độ batching lần lượt là 1/2/4/4/4/4. Decoder báo `full_graph`.
+32 users hoàn tất nhưng không theo kịp real-time: P95 11220.2 ms vượt ngưỡng,
+nên không tăng thêm. Throughput gần như không tăng từ 16 lên 32, còn backlog
+tăng mạnh; VRAM không phải giới hạn chính trong phép đo này.
+
+Batching có overhead gom 30 ms khi chỉ có 1–2 phiên; baseline tuần tự có
+latency thấp hơn ở các mức này. Với 8 phiên, batching giảm P95 từ 6717.5 ms
+xuống 153.5 ms trong hai lượt ngắn đã đo. Kết quả 16 phiên không đủ chứng
+minh phục vụ bền vững 16 người dùng: cần chạy dài và nhiều mẫu/người nói.
+
+Kiểm tra dài bổ sung: bốn phiên, mỗi phiên phát JFK lặp sáu lần (66 s),
+đúng tốc độ thực, không reset cache giữa các lần lặp:
+
+| Users | Audio/user s | Chunk mean/P95 ms | Queue mean/P95 ms | Transcript mean/P95 ms | Audio s/wall s | GPU RTF | Peak allocated MiB | Errors |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 | 66 | 52.6/74.9 | 0.4/1.0 | 126.4/148.9 | 4.00 | 0.0644 | 585.6 | 0 |
+
+Raw data ở `results/benchmark-long-batched.json`. Mặc định chỉ nhận bốn phiên
+để ưu tiên demo ổn định; tăng `STT_MAX_SESSIONS` khi chủ động benchmark.
+
+## Scheduler và GPU batching
 
 Mỗi phiên chờ kết quả trước khi gửi tác vụ kế tiếp vào scheduler; tác vụ mới
 vào cuối hàng đợi nên không thể chen lên trước các phiên đang chờ. Mỗi
@@ -233,8 +355,9 @@ per-user queue chứa tối đa một tác vụ. Scheduler đợi tối đa 30 m
 tác vụ đầu tiên, hoặc dispatch khi đủ bốn phiên. Giới hạn này chỉ là thời
 gian gom batch, không phải cam kết tổng queue wait khi GPU đang bận.
 Scheduler có giới hạn pending, hủy tác vụ trong queue khi client ngắt và
-truyền lỗi worker về client. Năm unit test không tải model đã đạt trên cả
-Python Windows và WSL2, gồm lỗi worker và tiếp tục giải phóng phiên.
+truyền lỗi worker về client. Sáu unit test không tải model đã đạt trên cả
+Python Windows và WSL2, gồm lỗi worker và xác nhận scheduler không giữ lại
+tham chiếu session đã hoàn tất trong lúc idle.
 
 `STT_BATCHING=0` dùng đúng cùng đường suy luận với batch size 1 và wait 0,
 là baseline tuần tự. `STT_BATCHING=1` gom được các phiên sẵn sàng: feature
@@ -251,14 +374,18 @@ length thật. Sau một lần model call, cache được tách/copy về đúng
 Không chỉnh sửa mã nguồn NeMo.
 
 Kiểm thử model thật với batch 2/4 đã so sánh transcript chính xác với chạy
-độc lập, gồm silence và các tệp kết thúc khác thời điểm. Cache storage của
+độc lập, gồm silence, các phiên bắt đầu lệch 0.8 s và kết thúc khác thời
+điểm. Cache storage của
 các phiên khác nhau; model-call count ít hơn tổng chunk count, batch size
 thật có giá trị 2/4. `GET /health` công bố histogram batch thực để kiểm tra
 trường hợp nhiều client nhưng vẫn chỉ chạy batch 1.
-Regression qua server ở chế độ batching cũng đã đạt: 14 kiểm thử
-audio/scheduler/network, năm kiểm thử GPU riêng được báo skipped trong lượt
-này. Lượt GPU riêng đạt 14 kiểm thử audio/scheduler/model; năm kiểm thử
-network được báo skipped. Không có kiểm thử thất bại bị ẩn.
+Lượt kiểm tra cuối cùng bật đồng thời model thật và server thật: **22/22
+kiểm thử đạt**, không skip, trong 101.080 s. Bao gồm audio preprocessing,
+scheduler, bốn phút silence, speech xuyên chunk, batch 2/4 với các phiên
+join lệch nhau, realtime WebSocket, reconnect, giới hạn phiên, cấu hình
+sai và NaN ở một client không làm hỏng client khác. Browser Chrome cũng
+đã kiểm tra lại Start → AudioWorklet → transcript → Stop → Start mới,
+không có JavaScript error. Log đầy đủ ở `results/final-tests.log`.
 
 `queue_wait_ms` đo enqueue → dispatch; `processing_ms` đo cả lượt worker
 (có DSP và có thể vài nhóm chunk), không phải GPU thuần. `inference_ms` là
@@ -271,12 +398,17 @@ bằng `POST /metrics/reset` khi mọi phiên đã kết thúc.
 
 ```bash
 python -m unittest discover -s tests -p test_scheduler.py -v
+# app.py phải chạy ở terminal khác, và đã tải results/jfk.flac.
+STT_TEST_MODEL=1 STT_TEST_SERVER=1 python -m unittest discover -s tests -v
 ```
+
+## Nguồn API và giới hạn
 
 - [Checkpoint tiếng Anh và hướng dẫn chính thức](https://huggingface.co/nvidia/stt_en_fastconformer_hybrid_large_streaming_multi)
 - [Tài liệu mô hình NeMo](https://docs.nvidia.com/nemo-framework/user-guide/latest/nemotoolkit/asr/models.html)
 - [Hướng dẫn cài NeMo](https://docs.nvidia.com/nemo-framework/user-guide/25.04/installation.html)
 - [API hybrid RNN-T/CTC theo tag 2.5.3](https://github.com/NVIDIA-NeMo/NeMo/blob/v2.5.3/nemo/collections/asr/models/hybrid_rnnt_ctc_models.py)
+- [Ví dụ cache-aware streaming chính thức](https://github.com/NVIDIA-NeMo/NeMo/blob/v2.5.3/examples/asr/asr_cache_aware_streaming/speech_to_text_cache_aware_streaming_infer.py)
 
 API đã đối chiếu gồm `ASRModel.from_pretrained()`,
 `change_decoding_strategy(decoder_type="rnnt")` và

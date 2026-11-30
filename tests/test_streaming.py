@@ -88,9 +88,16 @@ class StreamingTests(unittest.TestCase):
             states = [self.engine.new_stream(SAMPLE_RATE) for _ in range(count)]
             calls_before = self.engine.model_calls
             observed_sizes = []
-            for start in range(0, len(audio), 1600):
-                requests = [(state, recording[start : start + 1600], start + 1600 >= len(recording))
-                            for state, recording in zip(states, recordings[:count]) if start < len(recording)]
+            # Join 0.8 s apart: packed caches and decoder histories have different
+            # ages, while the same recordings must still decode identically.
+            delays = [index * 12_800 for index in range(count)]
+            end = max(len(recording) + delay for recording, delay in zip(recordings[:count], delays))
+            for tick in range(0, end, 1600):
+                requests = []
+                for state, recording, delay in zip(states, recordings[:count], delays):
+                    start = tick - delay
+                    if 0 <= start < len(recording):
+                        requests.append((state, recording[start : start + 1600], start + 1600 >= len(recording)))
                 for updates in self.engine.push_batch(requests):
                     observed_sizes.extend(update["batch_size"] for update in updates if update["type"] == "partial")
             self.assertEqual([state.transcript for state in states], references[:count])
