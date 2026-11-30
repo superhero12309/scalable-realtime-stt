@@ -18,34 +18,56 @@
     .transcript { margin-top: 20px; padding: 28px; background: white; border: 1px solid #d5e0e2; border-radius: 12px; min-height: 220px; font-size: 1.3rem; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
     #partial { color: #376d68; }
     .hint { color: #576f78; font-size: .9rem; }
+    .settings { display: flex; flex-wrap: wrap; gap: 18px; align-items: center; margin-top: 22px; }
+    select { font: inherit; padding: 7px; border: 1px solid #bacacb; border-radius: 6px; }
+    .panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; }
+    .panels section { min-width: 0; }
+    .panels .transcript { margin-top: 8px; }
+    #translation-status { font-size: .9rem; color: #576f78; }
   </style>
 </head>
 <body>
-  <div class="label">FastConformer · RNN-T · English</div>
+  <div class="label">Nemotron · Streaming RNN-T · Multilingual</div>
   <h1>Live Speech to Text</h1>
-  <p>Nhận dạng giọng nói tiếng Anh từ microphone hoặc âm thanh tab trình duyệt.</p>
+  <p>Chép lời đa ngôn ngữ từ microphone hoặc âm thanh tab. Bật dịch để xem bản dịch song song.</p>
+  <div class="settings">
+    <label>Ngôn ngữ nói <select id="language" aria-label="Ngôn ngữ nói"></select></label>
+    <label><input type="checkbox" id="translate"> Bật dịch</label>
+    <label>Dịch sang <select id="target-language" aria-label="Dịch sang" disabled></select></label>
+  </div>
   <div class="controls">
     <button id="mic">Start Microphone</button>
     <button id="tab">Share Tab Audio</button>
     <button id="stop" disabled>Stop</button>
   </div>
   <div id="status" role="status" aria-live="polite">Sẵn sàng kết nối.</div>
-  <div class="transcript" aria-label="Transcript"><span id="final"></span><span id="partial"></span></div>
+  <div class="panels">
+    <section><h2>Bản gốc</h2><div class="transcript" aria-label="Transcript"><span id="final"></span><span id="partial"></span></div></section>
+    <section id="translation-panel" hidden><h2>Bản dịch</h2><div class="transcript" aria-label="Translation"><span id="translated-final"></span><span id="translated-partial"></span></div><p id="translation-status" role="status"></p></section>
+  </div>
   <p class="hint">Dùng Chrome hoặc Edge trên localhost. Khi chia sẻ tab, chọn một tab và bật “Share tab audio”. Khả năng chia sẻ âm thanh phụ thuộc trình duyệt và quyền truy cập.</p>
 <script>
   const FRAME_MS = 80;
   const MAX_PENDING_AUDIO_SECONDS = 2;
+  const languageSelect = document.querySelector('#language');
+  const targetSelect = document.querySelector('#target-language');
+  const translateToggle = document.querySelector('#translate');
+  const translationPanel = document.querySelector('#translation-panel');
+  const translatedFinal = document.querySelector('#translated-final');
+  const translatedPartial = document.querySelector('#translated-partial');
+  const translationStatus = document.querySelector('#translation-status');
   const micButton = document.querySelector('#mic');
   const tabButton = document.querySelector('#tab');
   const stopButton = document.querySelector('#stop');
   const status = document.querySelector('#status');
   const finalText = document.querySelector('#final');
   const partialText = document.querySelector('#partial');
-  let capture, context, source, recorder, socket, stopping = false, flushResolve, generation = 0;
+  let capture, context, source, recorder, socket, stopping = false, flushResolve, generation = 0, finalReceived = false;
 
   function buttons(recording) {
     micButton.disabled = tabButton.disabled = recording;
     stopButton.disabled = !recording;
+    languageSelect.disabled = Boolean(recording);
   }
   async function release() {
     if (capture) capture.getTracks().forEach(track => track.stop());
@@ -54,12 +76,19 @@
     if (context && context.state !== 'closed') await context.close();
     capture = context = source = recorder = undefined;
     buttons(socket && socket.readyState !== WebSocket.CLOSED);
+    if (!socket || socket.readyState === WebSocket.CLOSED) {
+      translateToggle.disabled = false;
+      targetSelect.disabled = !translateToggle.checked;
+    }
   }
   async function start(tabAudio) {
     const recordingGeneration = ++generation;
     buttons(true);
     stopping = false;
+    finalReceived = false;
     partialText.textContent = '';
+    translatedPartial.textContent = '';
+    translationStatus.textContent = translateToggle.checked ? 'Bản dịch sẽ cập nhật theo đoạn, có thể chậm hơn bản gốc.' : '';
     try {
       if (!navigator.mediaDevices || !window.AudioWorkletNode) throw Error('Cần trình duyệt hỗ trợ AudioWorklet và localhost/HTTPS.');
       status.textContent = 'Đang xin quyền thu âm…';
@@ -74,7 +103,8 @@
       socket = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
       const ready = new Promise((resolve, reject) => {
         const timer = setTimeout(() => reject(Error('Kết nối quá thời gian chờ.')), 15000);
-        socket.onopen = () => socket.send(JSON.stringify({type: 'start', sample_rate: context.sampleRate, channels: 1}));
+        socket.onopen = () => socket.send(JSON.stringify({type: 'start', sample_rate: context.sampleRate, channels: 1,
+          language: languageSelect.value, translate: translateToggle.checked, target_language: targetSelect.value}));
         socket.onerror = () => { clearTimeout(timer); reject(Error('Không kết nối được máy chủ.')); };
         socket.onmessage = ({data}) => {
           if (recordingGeneration !== generation) return;
@@ -85,10 +115,16 @@
             status.textContent = `Đang nhận dạng · chunk ${message.step} · ${message.inference_ms.toFixed(1)} ms suy luận`;
           }
           if (message.type === 'final') {
+            finalReceived = true;
             finalText.textContent += message.text + '\n';
             partialText.textContent = '';
             status.textContent = 'Đã hoàn tất bản ghi.';
           }
+          if (message.type === 'translation' && translateToggle.checked && message.target_language === targetSelect.value) {
+            translatedPartial.textContent = message.text;
+            translationStatus.textContent = 'Đã cập nhật bản dịch.';
+          }
+          if (message.type === 'translation_error') translationStatus.textContent = `Lỗi dịch: ${message.message}`;
           if (message.type === 'error') {
             clearTimeout(timer);
             status.textContent = message.message;
@@ -100,6 +136,10 @@
           if (recordingGeneration !== generation) return;
           clearTimeout(timer);
           reject(Error('Máy chủ đã đóng kết nối.'));
+          if (finalReceived && translatedPartial.textContent) {
+            translatedFinal.textContent += translatedPartial.textContent + '\n';
+            translatedPartial.textContent = '';
+          }
           if (!stopping) status.textContent += ' · Đã ngắt kết nối, có thể bắt đầu lại.';
           release();
         };
@@ -134,6 +174,7 @@
     if (stopping || !recorder) return;
     stopping = true;
     stopButton.disabled = true;
+    translateToggle.disabled = targetSelect.disabled = true;
     status.textContent = 'Đang hoàn tất…';
     await new Promise(resolve => {
       flushResolve = resolve;
@@ -146,6 +187,26 @@
   micButton.onclick = () => start(false);
   tabButton.onclick = () => start(true);
   stopButton.onclick = stop;
+  function configureTranslation() {
+    translationPanel.hidden = !translateToggle.checked;
+    targetSelect.disabled = !translateToggle.checked;
+    translatedPartial.textContent = '';
+    translationStatus.textContent = translateToggle.checked ? 'Đang chờ bản chép lời…' : '';
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({type: 'translation', enabled: translateToggle.checked, target_language: targetSelect.value}));
+    }
+  }
+  translateToggle.onchange = configureTranslation;
+  targetSelect.onchange = configureTranslation;
+  micButton.disabled = tabButton.disabled = true;
+  fetch('/languages').then(response => { if (!response.ok) throw Error('Không tải được danh sách ngôn ngữ.'); return response.json(); })
+    .then(config => {
+      for (const [code, name] of Object.entries(config.sources)) languageSelect.add(new Option(name, code));
+      for (const [code, name] of Object.entries(config.targets)) targetSelect.add(new Option(name, code));
+      languageSelect.value = config.default_source;
+      targetSelect.value = config.default_target;
+      micButton.disabled = tabButton.disabled = false;
+    }).catch(error => { status.textContent = error.message; });
 </script>
 </body>
 </html>

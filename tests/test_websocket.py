@@ -14,11 +14,11 @@ from asr import load_audio
 
 @unittest.skipUnless(os.getenv("STT_TEST_SERVER") == "1", "set STT_TEST_SERVER=1 with app.py running")
 class WebSocketTests(unittest.IsolatedAsyncioTestCase):
-    async def connect(self, sample_rate: int = 16_000, channels: int = 1):
+    async def connect(self, sample_rate: int = 16_000, channels: int = 1, **settings):
         from websockets.asyncio.client import connect
 
         socket = await connect("ws://127.0.0.1:8000/ws")
-        await socket.send(json.dumps({"type": "start", "sample_rate": sample_rate, "channels": channels}))
+        await socket.send(json.dumps({"type": "start", "sample_rate": sample_rate, "channels": channels, **settings}))
         ready = json.loads(await socket.recv())
         self.assertEqual(ready["type"], "ready", ready)
         return socket, ready["session_id"]
@@ -163,6 +163,35 @@ class WebSocketTests(unittest.IsolatedAsyncioTestCase):
             await socket.send("[]")
             error = json.loads(await socket.recv())
             self.assertEqual(error["type"], "error")
+
+    @unittest.skipUnless(os.getenv("STT_TEST_TRANSLATION") == "1", "set STT_TEST_TRANSLATION=1 for real NLLB inference")
+    async def test_real_translation_alongside_original(self) -> None:
+        audio, _ = load_audio(Path("results/jfk.flac"))
+        socket, session_id = await self.connect(language="en-US", translate=True, target_language="vi-VN")
+        updates = []
+
+        async def receive():
+            async for raw in socket:
+                update = json.loads(raw)
+                self.assertEqual(update["session_id"], session_id)
+                self.assertNotIn(update["type"], ("error", "translation_error"), update)
+                updates.append(update)
+
+        receiver = asyncio.create_task(receive())
+        try:
+            for start in range(0, len(audio), 1600):
+                await socket.send(audio[start : start + 1600].astype("<f4").tobytes())
+                await asyncio.sleep(0.1)
+            await socket.send(json.dumps({"type": "stop"}))
+            await asyncio.wait_for(receiver, timeout=40)
+        finally:
+            receiver.cancel()
+            await socket.close()
+        original = [update for update in updates if update["type"] == "final"][-1]
+        translated = [update for update in updates if update["type"] == "translation"][-1]
+        self.assertIn("fellow americans", original["text"].lower())
+        self.assertEqual(translated["target_language"], "vi-VN")
+        self.assertTrue(any(ord(character) > 127 for character in translated["text"]))
 
 
 if __name__ == "__main__":

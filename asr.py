@@ -7,6 +7,8 @@ from dataclasses import dataclass
 import importlib.metadata
 import json
 import math
+import os
+import re
 from pathlib import Path
 import platform
 import sys
@@ -14,7 +16,8 @@ import tempfile
 import time
 from typing import Any
 
-DEFAULT_MODEL = "nvidia/stt_en_fastconformer_hybrid_large_streaming_multi"
+os.environ.setdefault("TORCHINDUCTOR_COMPILE_THREADS", "1")
+DEFAULT_MODEL = "nvidia/nemotron-3.5-asr-streaming-0.6b"
 SAMPLE_RATE = 16_000
 
 
@@ -69,6 +72,7 @@ class FileTranscriber:
         import torch
         from nemo.collections.asr.models import ASRModel
 
+        torch.set_num_threads(int(os.getenv("STT_CPU_THREADS", "4")))
         if device == "auto":
             device = "cuda" if torch.cuda.is_available() else "cpu"
         if device == "cuda" and not torch.cuda.is_available():
@@ -78,7 +82,10 @@ class FileTranscriber:
         self.model = ASRModel.from_pretrained(model_name=checkpoint, map_location=self.device)
         self.model = self.model.to(self.device).eval()
         # Hybrid checkpoints also expose CTC. Select RNN-T explicitly.
-        self.model.change_decoding_strategy(decoder_type="rnnt")
+        if hasattr(self.model, "cur_decoder"):
+            self.model.change_decoding_strategy(decoder_type="rnnt", verbose=False)
+        else:
+            self.model.change_decoding_strategy(self.model.cfg.decoding, verbose=False)
         if int(self.model.cfg.preprocessor.sample_rate) != SAMPLE_RATE:
             raise ValueError("This application requires a checkpoint with 16 kHz input.")
 
@@ -89,26 +96,35 @@ class FileTranscriber:
 
             torch.cuda.synchronize(self.device)
 
-    def transcribe(self, path: Path, warmup: bool = False) -> dict[str, Any]:
+    def transcribe(self, path: Path, warmup: bool = False, language: str = "en-US") -> dict[str, Any]:
         """Measure file inference, excluding model loading and audio conversion."""
         import torch
         import soundfile as sf
 
         audio, duration = load_audio(path)
+        prompt = {"target_lang": language} if hasattr(self.model, "set_inference_prompt") else {}
         # A temporary normalized WAV uses the documented file API and is removed
         # on every exit, including inference failures. FLOAT avoids requantization.
         with tempfile.TemporaryDirectory(prefix="nemo-stt-") as directory:
             normalized = Path(directory) / "input.wav"
             sf.write(normalized, audio, SAMPLE_RATE, subtype="FLOAT")
+            model_input = normalized
+            if prompt:
+                # NeMo 3.0's Lhotse path reads language from the manifest,
+                # not just target_lang. Force langID instead of randomized prompts.
+                model_input = Path(directory) / "input.jsonl"
+                model_input.write_text(json.dumps({"audio_filepath": str(normalized), "duration": duration,
+                                                  "text": "", "lang": language, "prompt_mode": "langID"}) + "\n",
+                                       encoding="utf-8")
             with torch.inference_mode():
                 if warmup:
-                    self.model.transcribe(audio=[str(normalized)], batch_size=1, verbose=False)
+                    self.model.transcribe(audio=[str(model_input)], batch_size=1, verbose=False, **prompt)
                 self._synchronize()
                 if self.device.type == "cuda":
                     torch.cuda.reset_peak_memory_stats(self.device)
                 started = time.perf_counter()
                 outputs = self.model.transcribe(
-                    audio=[str(normalized)], batch_size=1, return_hypotheses=True, verbose=False
+                    audio=[str(model_input)], batch_size=1, return_hypotheses=True, verbose=False, **prompt
                 )
                 self._synchronize()
                 elapsed = time.perf_counter() - started
@@ -153,6 +169,7 @@ class StreamState:
     stopped: bool = False
     resampler: Any = None
     encoded_frames: int = 0
+    language: str = "en-US"
 
 
 @dataclass
@@ -167,11 +184,18 @@ class ReadyChunk:
 class StreamingTranscriber(FileTranscriber):
     """Bounded feature windows plus native encoder and RNN-T caches."""
 
-    def __init__(self, checkpoint: str = DEFAULT_MODEL, device: str = "auto", lookahead: int = 1) -> None:
+    def __init__(self, checkpoint: str = DEFAULT_MODEL, device: str = "auto", lookahead: int | None = None) -> None:
         super().__init__(checkpoint, device)
         import copy
 
-        self.model.encoder.set_default_att_context_size([70, lookahead])
+        from translation import LANGUAGES
+
+        prompts = self.model.cfg.model_defaults.get("prompt_dictionary", {}) if hasattr(self.model, "set_inference_prompt") else {}
+        self.languages = {key: value[0] for key, value in LANGUAGES.items() if key in prompts or (not prompts and key == "en-US")}
+        left_context = 56 if prompts else 70
+        if lookahead is None:
+            lookahead = 3 if prompts else 1
+        self.model.encoder.set_default_att_context_size([left_context, lookahead])
         self.model.encoder.setup_streaming_params()
         self.streaming_cfg = self.model.encoder.streaming_cfg
         self.preprocessor = copy.deepcopy(self.model.preprocessor).eval()
@@ -216,14 +240,16 @@ class StreamingTranscriber(FileTranscriber):
                            "total_gpu_mib": torch.cuda.get_device_properties(self.device).total_memory / 2**20})
         return result
 
-    def new_stream(self, sample_rate: int) -> StreamState:
+    def new_stream(self, sample_rate: int, language: str = "en-US") -> StreamState:
         """Reset caches only at the start of a genuinely new recording."""
         import numpy as np
         import soxr
 
         if not 8_000 <= sample_rate <= 192_000:
             raise ValueError("Input sample rate must be between 8000 and 192000 Hz.")
-        state = StreamState(waveform=np.empty(0, dtype=np.float32))
+        if language not in self.languages:
+            raise ValueError(f"Unsupported ASR language: {language}")
+        state = StreamState(waveform=np.empty(0, dtype=np.float32), language=language)
         state.encoder_cache = self.model.encoder.get_initial_cache_state(batch_size=1)
         if sample_rate != SAMPLE_RATE:
             state.resampler = soxr.ResampleStream(sample_rate, SAMPLE_RATE, 1, dtype="float32")
@@ -283,11 +309,11 @@ class StreamingTranscriber(FileTranscriber):
                 state.features = emitted if state.features is None else torch.cat((state.features, emitted), dim=-1)
         with torch.inference_mode():
             while True:
-                groups: dict[tuple[bool, bool], list[tuple[int, ReadyChunk]]] = {}
+                groups: dict[tuple[bool, bool, str], list[tuple[int, ReadyChunk]]] = {}
                 for index, (state, _, final) in enumerate(requests):
                     chunk = self._next_chunk(state, final)
                     if chunk is not None:
-                        groups.setdefault((chunk.first, chunk.final), []).append((index, chunk))
+                        groups.setdefault((chunk.first, chunk.final, state.language), []).append((index, chunk))
                 if not groups:
                     break
                 # NeMo's drop/keep flags apply to the entire call. First and
@@ -337,6 +363,13 @@ class StreamingTranscriber(FileTranscriber):
         temporal = torch.cat([chunk.state.encoder_cache[1] for chunk in chunks], dim=1)
         cache_lengths = torch.cat([chunk.state.encoder_cache[2] for chunk in chunks])
         hypotheses = None if chunks[0].first else [chunk.state.hypotheses[0] for chunk in chunks]
+        if hasattr(self.model, "set_inference_prompt"):
+            # NeMo's prompt is model-global, so each GPU call is homogeneous
+            # by source language and all prompt changes stay on this worker.
+            language = chunks[0].state.language
+            if getattr(self, "_current_language", None) != language:
+                self.model.set_inference_prompt(language)
+                self._current_language = language
         self._synchronize()
         started = time.perf_counter()
         gpu_start = torch.cuda.Event(enable_timing=True) if self.device.type == "cuda" else None
@@ -365,7 +398,7 @@ class StreamingTranscriber(FileTranscriber):
             state = chunk.state
             state.encoder_cache = (channel[:, index : index + 1].clone(), temporal[:, index : index + 1].clone(), cache_lengths[index : index + 1].clone())
             state.hypotheses = [hypotheses[index]]
-            state.transcript = hypotheses[index].text
+            state.transcript = re.sub(r"<[a-z]{2,3}-[A-Z]{2}>", "", hypotheses[index].text).strip()
             taken = state.features[:, :, :chunk.consumed]
             history = taken if state.feature_history is None else torch.cat((state.feature_history, taken), dim=-1)
             state.feature_history = history[:, :, -self.streaming_cfg.pre_encode_cache_size[1] :].clone()
@@ -387,6 +420,7 @@ def main() -> int:
     parser.add_argument("--model", default=DEFAULT_MODEL)
     parser.add_argument("--device", choices=("auto", "cuda", "cpu"), default="auto")
     parser.add_argument("--warmup", action="store_true", help="Run one unmeasured pass before timing")
+    parser.add_argument("--language", default="en-US", help="Source locale, e.g. vi-VN, en-US or ja-JP")
     parser.add_argument("--output", type=Path, help="Write measured results and environment as JSON")
     args = parser.parse_args()
     if args.check_env:
@@ -398,7 +432,7 @@ def main() -> int:
         parser.error(f"audio file not found: {args.audio}")
     try:
         transcriber = FileTranscriber(args.model, args.device)
-        result = transcriber.transcribe(args.audio, args.warmup)
+        result = transcriber.transcribe(args.audio, args.warmup, args.language)
         print(f"Input: {result['input']}")
         print(f"Audio duration: {result['audio_duration_s']:.3f} s")
         print(f"Inference time: {result['inference_time_s']:.3f} s")

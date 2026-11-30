@@ -1,0 +1,96 @@
+"""Queue, revision and text-boundary tests; real MT is checked separately."""
+
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+import threading
+import unittest
+
+from translation import TranslationSession, split_text
+
+
+class FakeTranslator:
+    def __init__(self):
+        self.worker = ThreadPoolExecutor(max_workers=1)
+        self.calls = []
+        self.started = threading.Event()
+        self.release = threading.Event()
+        self.release.set()
+
+    def translate(self, text, source, target):
+        self.calls.append((text, target))
+        self.started.set()
+        self.release.wait(timeout=2)
+        return f"{target}:{text}"
+
+
+class TranslationTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.engine = FakeTranslator()
+        self.messages = []
+
+        async def send(message):
+            self.messages.append(message)
+
+        self.session = TranslationSession(self.engine, "vi-VN", send)
+        self.session.interval = 0
+
+    async def asyncTearDown(self):
+        self.engine.release.set()
+        await self.session.close()
+        self.engine.worker.shutdown(wait=True)
+
+    async def test_disabled_translation_does_not_run_model(self):
+        self.session.update("Xin chào.")
+        await asyncio.wait_for(self.session.finished.wait(), 1)
+        self.assertEqual(self.engine.calls, [])
+
+    async def test_reuses_completed_sentence(self):
+        self.session.configure(True, "en-US")
+        self.session.update("Hello. One")
+        await self.session.flush(timeout=2)
+        self.session.update("Hello. One more.")
+        await self.session.flush(timeout=2)
+        self.assertEqual(self.engine.calls.count(("Hello.", "en-US")), 1)
+        self.assertIn("One more.", self.messages[-1]["text"])
+
+    async def test_switch_target_suppresses_inflight_old_language(self):
+        self.engine.release.clear()
+        self.session.configure(True, "en-US")
+        self.session.update("Xin chào.")
+        await asyncio.wait_for(asyncio.to_thread(self.engine.started.wait), 1)
+        self.session.configure(True, "ja-JP")
+        self.engine.release.set()
+        await self.session.flush(timeout=2)
+        self.assertTrue(self.messages)
+        self.assertTrue(all(message["target_language"] == "ja-JP" for message in self.messages))
+
+    async def test_new_asr_partial_does_not_starve_translation(self):
+        self.engine.release.clear()
+        self.session.configure(True, "en-US")
+        self.session.update("First")
+        await asyncio.wait_for(asyncio.to_thread(self.engine.started.wait), 1)
+        self.session.update("First second")
+        self.engine.release.set()
+        await self.session.flush(timeout=2)
+        self.assertEqual(self.messages[0]["text"], "en-US:First")
+        self.assertEqual(self.messages[-1]["text"], "en-US:First second")
+
+    async def test_disable_suppresses_inflight_result(self):
+        self.engine.release.clear()
+        self.session.configure(True, "en-US")
+        self.session.update("Xin chào.")
+        await asyncio.wait_for(asyncio.to_thread(self.engine.started.wait), 1)
+        self.session.configure(False, "en-US")
+        self.engine.release.set()
+        await asyncio.wait_for(self.session.finished.wait(), 2)
+        self.assertEqual(self.messages, [])
+
+    def test_long_text_is_split_without_losing_content(self):
+        text = "中文" * 400
+        parts = split_text(text)
+        self.assertTrue(all(len(part) <= 300 for part in parts))
+        self.assertEqual("".join(parts), text)
+
+
+if __name__ == "__main__":
+    unittest.main()

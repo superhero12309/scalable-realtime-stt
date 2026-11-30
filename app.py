@@ -16,6 +16,7 @@ import numpy as np
 
 from asr import DEFAULT_MODEL, StreamingTranscriber, check_environment
 from scheduler import FairScheduler
+from translation import LANGUAGES, Translator, TranslationSession
 
 ROOT = Path(__file__).resolve().parent
 MAX_FRAME_SECONDS = float(os.getenv("STT_MAX_FRAME_SECONDS", "0.5"))
@@ -35,6 +36,7 @@ async def lifespan(app: FastAPI):
     app.state.worker = worker
     app.state.active = set()
     app.state.rejected_sessions = 0
+    app.state.translator = Translator()
     try:
         app.state.engine = await asyncio.get_running_loop().run_in_executor(
             worker,
@@ -42,7 +44,7 @@ async def lifespan(app: FastAPI):
                 StreamingTranscriber,
                 checkpoint=os.getenv("STT_MODEL", DEFAULT_MODEL),
                 device=os.getenv("STT_DEVICE", "auto"),
-                lookahead=int(os.getenv("STT_LOOKAHEAD", "1")),
+                lookahead=int(os.environ["STT_LOOKAHEAD"]) if "STT_LOOKAHEAD" in os.environ else None,
             ),
         )
         app.state.scheduler = FairScheduler(
@@ -57,6 +59,7 @@ async def lifespan(app: FastAPI):
         if hasattr(app.state, "scheduler"):
             await app.state.scheduler.close()
         worker.shutdown(wait=True, cancel_futures=True)
+        await asyncio.to_thread(app.state.translator.close)
 
 
 app = FastAPI(lifespan=lifespan)
@@ -89,6 +92,14 @@ async def reset_metrics() -> dict:
     return {"reset": True}
 
 
+@app.get("/languages")
+def languages() -> dict:
+    return {"sources": app.state.engine.languages,
+            "targets": {key: value[0] for key, value in LANGUAGES.items()},
+            "default_source": "vi-VN" if "vi-VN" in app.state.engine.languages else "en-US",
+            "default_target": "en-US"}
+
+
 @app.websocket("/ws")
 async def transcribe(websocket: WebSocket) -> None:
     """Receive bounded interleaved float32 PCM and send cumulative hypotheses."""
@@ -101,6 +112,13 @@ async def transcribe(websocket: WebSocket) -> None:
     session_id = uuid.uuid4().hex
     app.state.active.add(session_id)
     stream = None
+    translation = None
+    send_lock = asyncio.Lock()
+
+    async def send_update(update: dict) -> None:
+        update["session_id"] = session_id
+        async with send_lock:
+            await asyncio.wait_for(websocket.send_json(update), timeout=5)
     loop = asyncio.get_running_loop()
     try:
         config = await asyncio.wait_for(websocket.receive_json(), timeout=10)
@@ -108,10 +126,13 @@ async def transcribe(websocket: WebSocket) -> None:
             raise ValueError("First message must be a start configuration.")
         sample_rate = config.get("sample_rate")
         channels = config.get("channels", 1)
+        language = config.get("language", "en-US")
         if type(sample_rate) is not int or type(channels) is not int or channels not in (1, 2):
             raise ValueError("Provide integer sample_rate and channels (1 or 2).")
-        stream = await loop.run_in_executor(app.state.worker, app.state.engine.new_stream, sample_rate)
-        await websocket.send_json({"type": "ready", "session_id": session_id, "sample_rate": sample_rate})
+        stream = await loop.run_in_executor(app.state.worker, app.state.engine.new_stream, sample_rate, language)
+        translation = TranslationSession(app.state.translator, language, send_update)
+        translation.configure(config.get("translate", False), config.get("target_language", "en-US"))
+        await send_update({"type": "ready", "sample_rate": sample_rate, "language": language})
         while True:
             message = await asyncio.wait_for(websocket.receive(), timeout=IDLE_TIMEOUT)
             if message["type"] == "websocket.disconnect":
@@ -126,6 +147,11 @@ async def transcribe(websocket: WebSocket) -> None:
                     raise ValueError("PCM must contain finite samples in the range [-1, 1].")
             else:
                 command = json.loads(message.get("text") or "{}")
+                if isinstance(command, dict) and command.get("type") == "translation":
+                    translation.configure(command.get("enabled"), command.get("target_language", "en-US"))
+                    await send_update({"type": "translation_status", "enabled": translation.enabled,
+                                       "target_language": translation.target})
+                    continue
                 if not isinstance(command, dict) or command.get("type") != "stop":
                     raise ValueError("Expected float32 PCM or a stop message.")
                 audio = np.empty(0, dtype=np.float32)
@@ -134,9 +160,13 @@ async def transcribe(websocket: WebSocket) -> None:
             for update in result["updates"]:
                 update["queue_wait_ms"] = result["queue_wait_ms"]
                 update["processing_ms"] = result["processing_ms"]
-                update["session_id"] = session_id
-                await asyncio.wait_for(websocket.send_json(update), timeout=5)
+                await send_update(update)
+                translation.update(update["text"])
             if final:
+                try:
+                    await translation.flush()
+                except asyncio.TimeoutError:
+                    await send_update({"type": "translation_error", "message": "Translation timeout; original transcript is complete."})
                 await websocket.close(code=1000)
                 break
     except WebSocketDisconnect:
@@ -148,6 +178,8 @@ async def transcribe(websocket: WebSocket) -> None:
         except (WebSocketDisconnect, RuntimeError, asyncio.TimeoutError):
             pass
     finally:
+        if translation is not None:
+            await translation.close()
         app.state.scheduler.cancel(session_id)
         app.state.active.discard(session_id)
         # Dropping the only session reference releases waveform, caches and decoder state.
