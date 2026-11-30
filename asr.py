@@ -152,6 +152,16 @@ class StreamState:
     transcript: str = ""
     stopped: bool = False
     resampler: Any = None
+    encoded_frames: int = 0
+
+
+@dataclass
+class ReadyChunk:
+    state: StreamState
+    signal: Any
+    consumed: int
+    first: bool
+    final: bool
 
 
 class StreamingTranscriber(FileTranscriber):
@@ -174,6 +184,33 @@ class StreamingTranscriber(FileTranscriber):
         self.hop = featurizer.hop_length
         self.half_fft = featurizer.n_fft // 2
         self.left_margin = math.ceil((self.half_fft + 1) / self.hop) * self.hop
+        self.model_calls = 0
+        self.model_items = 0
+        self.max_model_batch = 0
+        self.batch_histogram: dict[int, int] = {}
+        self.gpu_time_ms = 0.0
+        self.processed_audio_s = 0.0
+
+    def metrics(self, reset: bool = False) -> dict[str, Any]:
+        """Return actual model-call counters and PyTorch allocator measurements."""
+        import torch
+
+        if reset:
+            self.model_calls = self.model_items = self.max_model_batch = 0
+            self.batch_histogram = {}
+            self.gpu_time_ms = self.processed_audio_s = 0.0
+            if self.device.type == "cuda":
+                torch.cuda.reset_peak_memory_stats(self.device)
+        result = {"model_calls": self.model_calls, "model_items": self.model_items,
+                  "max_model_batch": self.max_model_batch, "batch_histogram": dict(self.batch_histogram),
+                  "gpu_time_ms": self.gpu_time_ms, "processed_audio_s": self.processed_audio_s}
+        if self.device.type == "cuda":
+            result.update({"allocated_mib": torch.cuda.memory_allocated(self.device) / 2**20,
+                           "reserved_mib": torch.cuda.memory_reserved(self.device) / 2**20,
+                           "peak_allocated_mib": torch.cuda.max_memory_allocated(self.device) / 2**20,
+                           "peak_reserved_mib": torch.cuda.max_memory_reserved(self.device) / 2**20,
+                           "total_gpu_mib": torch.cuda.get_device_properties(self.device).total_memory / 2**20})
+        return result
 
     def new_stream(self, sample_rate: int) -> StreamState:
         """Reset caches only at the start of a genuinely new recording."""
@@ -219,66 +256,122 @@ class StreamingTranscriber(FileTranscriber):
         return emitted
 
     def push_audio(self, state: StreamState, audio: Any, final: bool = False) -> list[dict[str, Any]]:
-        """Resample continuously, assemble model chunks, and advance cached inference."""
+        """Use the same inference path with one session, without claiming batching."""
+        return self.push_batch([(state, audio, final)])[0]
+
+    def push_batch(self, requests: list[tuple[StreamState, Any, bool]]) -> list[list[dict[str, Any]]]:
+        """Preprocess sessions, then execute compatible chunks in one model call."""
         import numpy as np
         import torch
 
-        if state.stopped:
-            raise ValueError("This recording has already stopped.")
-        if audio.ndim != 1 or not np.isfinite(audio).all():
-            raise ValueError("Expected finite mono PCM samples.")
-        if state.resampler is not None:
-            audio = state.resampler.resample_chunk(audio, last=final)
-        emitted = self.extract_features(state, audio, final)
-        if emitted is not None:
-            state.features = emitted if state.features is None else torch.cat((state.features, emitted), dim=-1)
-        updates: list[dict[str, Any]] = []
+        if len({id(state) for state, _, _ in requests}) != len(requests):
+            raise ValueError("A model batch cannot contain the same session twice.")
+        outputs: list[list[dict[str, Any]]] = [[] for _ in requests]
+        for state, audio, final in requests:
+            if state.stopped:
+                raise ValueError("This recording has already stopped.")
+            if audio.ndim != 1 or not np.isfinite(audio).all():
+                raise ValueError("Expected finite mono PCM samples.")
+            if state.resampler is not None:
+                audio = state.resampler.resample_chunk(audio, last=final)
+            emitted = self.extract_features(state, audio, final)
+            if emitted is not None:
+                state.features = emitted if state.features is None else torch.cat((state.features, emitted), dim=-1)
         with torch.inference_mode():
-            while state.features is not None and state.features.shape[-1] > 0:
-                first = state.steps == 0
-                index = 0 if first else 1
-                chunk_size = self.streaming_cfg.chunk_size[index]
-                if state.features.shape[-1] < chunk_size and not final:
+            while True:
+                groups: dict[tuple[bool, bool], list[tuple[int, ReadyChunk]]] = {}
+                for index, (state, _, final) in enumerate(requests):
+                    chunk = self._next_chunk(state, final)
+                    if chunk is not None:
+                        groups.setdefault((chunk.first, chunk.final), []).append((index, chunk))
+                if not groups:
                     break
-                chunk = state.features[:, :, :chunk_size]
-                consumed = chunk.shape[-1]
-                is_last = final and consumed == state.features.shape[-1]
-                sampling = self.model.encoder.pre_encode.get_sampling_frames()[index]
-                if chunk.shape[-1] < sampling:
-                    chunk = torch.nn.functional.pad(chunk, (0, sampling - chunk.shape[-1]))
-                context = self.streaming_cfg.pre_encode_cache_size[index]
-                if context:
-                    history = state.feature_history[:, :, -context:]
-                    history = torch.nn.functional.pad(history, (context - history.shape[-1], 0))
-                    chunk = torch.cat((history, chunk), dim=-1)
-                lengths = torch.tensor([chunk.shape[-1]], device=self.device, dtype=torch.long)
-                self._synchronize()
-                started = time.perf_counter()
-                _, hypotheses, channel, temporal, cache_lengths, next_hypotheses = self.model.conformer_stream_step(
-                    processed_signal=chunk,
-                    processed_signal_length=lengths,
-                    cache_last_channel=state.encoder_cache[0],
-                    cache_last_time=state.encoder_cache[1],
-                    cache_last_channel_len=state.encoder_cache[2],
-                    previous_hypotheses=state.hypotheses,
-                    keep_all_outputs=is_last,
-                    drop_extra_pre_encoded=0 if first else self.streaming_cfg.drop_extra_pre_encoded,
-                    return_transcription=True,
-                )
-                self._synchronize()
-                elapsed = time.perf_counter() - started
-                state.encoder_cache = (channel, temporal, cache_lengths)
-                state.hypotheses = next_hypotheses
-                state.transcript = hypotheses[0].text
-                taken = state.features[:, :, :consumed]
-                history = taken if state.feature_history is None else torch.cat((state.feature_history, taken), dim=-1)
-                state.feature_history = history[:, :, -self.streaming_cfg.pre_encode_cache_size[1] :].clone()
-                state.features = state.features[:, :, consumed:].clone()
-                state.steps += 1
-                updates.append({"type": "partial", "text": state.transcript, "inference_ms": elapsed * 1000, "step": state.steps})
-        if final:
-            state.stopped = True
-            updates.append({"type": "final", "text": state.transcript, "step": state.steps})
+                # NeMo's drop/keep flags apply to the entire call. First and
+                # final chunks must therefore be grouped separately.
+                for group in groups.values():
+                    updates = self._infer_chunks([chunk for _, chunk in group])
+                    for (index, _), update in zip(group, updates):
+                        outputs[index].append(update)
+        for index, (state, _, final) in enumerate(requests):
+            if final:
+                state.stopped = True
+                outputs[index].append({"type": "final", "text": state.transcript, "step": state.steps,
+                                       "audio_processed_s": state.encoded_frames * self.hop / SAMPLE_RATE})
+        return outputs
+
+    def _next_chunk(self, state: StreamState, final: bool) -> ReadyChunk | None:
+        """Attach only the pre-encoder feature context required by the model."""
+        import torch
+
+        if state.features is None or state.features.shape[-1] == 0:
+            return None
+        first = state.steps == 0
+        index = 0 if first else 1
+        chunk_size = self.streaming_cfg.chunk_size[index]
+        if state.features.shape[-1] < chunk_size and not final:
+            return None
+        chunk = state.features[:, :, :chunk_size]
+        consumed = chunk.shape[-1]
+        sampling = self.model.encoder.pre_encode.get_sampling_frames()[index]
+        if consumed < sampling:
+            chunk = torch.nn.functional.pad(chunk, (0, sampling - consumed))
+        context = self.streaming_cfg.pre_encode_cache_size[index]
+        if context:
+            history = state.feature_history[:, :, -context:]
+            history = torch.nn.functional.pad(history, (context - history.shape[-1], 0))
+            chunk = torch.cat((history, chunk), dim=-1)
+        return ReadyChunk(state, chunk, consumed, first, final and consumed == state.features.shape[-1])
+
+    def _infer_chunks(self, chunks: list[ReadyChunk]) -> list[dict[str, Any]]:
+        """Pack caches on their batch axes; one encoder + RNN-T call per group."""
+        import torch
+
+        lengths = torch.tensor([chunk.signal.shape[-1] for chunk in chunks], device=self.device, dtype=torch.long)
+        max_length = int(lengths.max().item())
+        signals = torch.cat([torch.nn.functional.pad(chunk.signal, (0, max_length - chunk.signal.shape[-1])) for chunk in chunks])
+        channel = torch.cat([chunk.state.encoder_cache[0] for chunk in chunks], dim=1)
+        temporal = torch.cat([chunk.state.encoder_cache[1] for chunk in chunks], dim=1)
+        cache_lengths = torch.cat([chunk.state.encoder_cache[2] for chunk in chunks])
+        hypotheses = None if chunks[0].first else [chunk.state.hypotheses[0] for chunk in chunks]
+        self._synchronize()
+        started = time.perf_counter()
+        gpu_start = torch.cuda.Event(enable_timing=True) if self.device.type == "cuda" else None
+        gpu_end = torch.cuda.Event(enable_timing=True) if self.device.type == "cuda" else None
+        if gpu_start is not None:
+            gpu_start.record()
+        _, _, channel, temporal, cache_lengths, hypotheses = self.model.conformer_stream_step(
+            processed_signal=signals, processed_signal_length=lengths,
+            cache_last_channel=channel, cache_last_time=temporal, cache_last_channel_len=cache_lengths,
+            previous_hypotheses=hypotheses, keep_all_outputs=chunks[0].final,
+            drop_extra_pre_encoded=0 if chunks[0].first else self.streaming_cfg.drop_extra_pre_encoded,
+            return_transcription=True,
+        )
+        if gpu_end is not None:
+            gpu_end.record()
+        self._synchronize()
+        elapsed_ms = (time.perf_counter() - started) * 1000
+        gpu_ms = gpu_start.elapsed_time(gpu_end) if gpu_start is not None else None
+        self.model_calls += 1
+        self.model_items += len(chunks)
+        self.max_model_batch = max(self.max_model_batch, len(chunks))
+        self.batch_histogram[len(chunks)] = self.batch_histogram.get(len(chunks), 0) + 1
+        self.gpu_time_ms += gpu_ms or 0
+        updates = []
+        for index, chunk in enumerate(chunks):
+            state = chunk.state
+            state.encoder_cache = (channel[:, index : index + 1].clone(), temporal[:, index : index + 1].clone(), cache_lengths[index : index + 1].clone())
+            state.hypotheses = [hypotheses[index]]
+            state.transcript = hypotheses[index].text
+            taken = state.features[:, :, :chunk.consumed]
+            history = taken if state.feature_history is None else torch.cat((state.feature_history, taken), dim=-1)
+            state.feature_history = history[:, :, -self.streaming_cfg.pre_encode_cache_size[1] :].clone()
+            state.features = state.features[:, :, chunk.consumed:].clone()
+            state.steps += 1
+            state.encoded_frames += chunk.consumed
+            self.processed_audio_s += chunk.consumed * self.hop / SAMPLE_RATE
+            updates.append({"type": "partial", "text": state.transcript, "inference_ms": elapsed_ms,
+                            "gpu_ms": gpu_ms, "batch_size": len(chunks), "step": state.steps,
+                            "audio_processed_s": state.encoded_frames * self.hop / SAMPLE_RATE})
         return updates
 
 

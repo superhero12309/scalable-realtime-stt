@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import uuid
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 import numpy as np
@@ -21,14 +21,20 @@ ROOT = Path(__file__).resolve().parent
 MAX_FRAME_SECONDS = float(os.getenv("STT_MAX_FRAME_SECONDS", "0.5"))
 IDLE_TIMEOUT = float(os.getenv("STT_IDLE_TIMEOUT", "120"))
 MAX_SESSIONS = int(os.getenv("STT_MAX_SESSIONS", "4"))
+BATCHING = os.getenv("STT_BATCHING", "1") == "1"
+MAX_BATCH_SIZE = int(os.getenv("STT_MAX_BATCH_SIZE", "4"))
+MAX_WAIT_MS = float(os.getenv("STT_MAX_WAIT_MS", "30"))
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Load once, and run all model operations on a dedicated GPU worker thread."""
+    if MAX_SESSIONS < 1 or MAX_FRAME_SECONDS <= 0 or IDLE_TIMEOUT <= 0:
+        raise ValueError("Session, frame and timeout limits must be positive.")
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="asr")
     app.state.worker = worker
     app.state.active = set()
+    app.state.rejected_sessions = 0
     try:
         app.state.engine = await asyncio.get_running_loop().run_in_executor(
             worker,
@@ -39,10 +45,10 @@ async def lifespan(app: FastAPI):
                 lookahead=int(os.getenv("STT_LOOKAHEAD", "1")),
             ),
         )
-        # Phase 3 starts in sequential mode. A batch of one is not GPU batching.
         app.state.scheduler = FairScheduler(
-            lambda jobs: [app.state.engine.push_audio(*jobs[0])], worker,
-            max_batch_size=1, max_wait_ms=0, max_pending=MAX_SESSIONS,
+            app.state.engine.push_batch if BATCHING else lambda jobs: [app.state.engine.push_audio(*jobs[0])], worker,
+            max_batch_size=MAX_BATCH_SIZE if BATCHING else 1,
+            max_wait_ms=MAX_WAIT_MS if BATCHING else 0, max_pending=MAX_SESSIONS,
         )
         app.state.scheduler.start()
         yield
@@ -65,8 +71,21 @@ def index() -> FileResponse:
 def health() -> dict:
     return {"ready": True, "active_sessions": len(app.state.active), "max_sessions": MAX_SESSIONS,
             "model": app.state.engine.checkpoint, "device": str(app.state.engine.device),
-            "batching": False, "pending_jobs": len(app.state.scheduler.outstanding),
-            "rejected_jobs": app.state.scheduler.rejected}
+            "batching": BATCHING, "max_batch_size": app.state.scheduler.max_batch_size,
+            "max_wait_ms": app.state.scheduler.max_wait_ms,
+            "pending_jobs": len(app.state.scheduler.outstanding),
+            "rejected_jobs": app.state.scheduler.rejected, "rejected_sessions": app.state.rejected_sessions,
+            "metrics": app.state.engine.metrics()}
+
+
+@app.post("/metrics/reset")
+async def reset_metrics() -> dict:
+    if app.state.active or app.state.scheduler.outstanding:
+        raise HTTPException(status_code=409, detail="Stop all sessions before resetting metrics.")
+    await asyncio.get_running_loop().run_in_executor(app.state.worker, app.state.engine.metrics, True)
+    app.state.scheduler.rejected = app.state.scheduler.dispatched = 0
+    app.state.rejected_sessions = 0
+    return {"reset": True}
 
 
 @app.websocket("/ws")
@@ -74,6 +93,7 @@ async def transcribe(websocket: WebSocket) -> None:
     """Receive bounded interleaved float32 PCM and send cumulative hypotheses."""
     await websocket.accept()
     if len(app.state.active) >= MAX_SESSIONS:
+        app.state.rejected_sessions += 1
         await websocket.send_json({"type": "error", "message": "Server session limit reached. Try again after another recording stops."})
         await websocket.close(code=1013)
         return
@@ -83,7 +103,7 @@ async def transcribe(websocket: WebSocket) -> None:
     loop = asyncio.get_running_loop()
     try:
         config = await asyncio.wait_for(websocket.receive_json(), timeout=10)
-        if config.get("type") != "start":
+        if not isinstance(config, dict) or config.get("type") != "start":
             raise ValueError("First message must be a start configuration.")
         sample_rate = config.get("sample_rate")
         channels = config.get("channels", 1)
@@ -101,9 +121,11 @@ async def transcribe(websocket: WebSocket) -> None:
                 if len(pcm) % (4 * channels) or len(pcm) > sample_rate * channels * 4 * MAX_FRAME_SECONDS:
                     raise ValueError("Invalid PCM frame size or frame exceeds the configured limit.")
                 audio = np.frombuffer(pcm, dtype="<f4").reshape(-1, channels).mean(axis=1)
+                if not np.isfinite(audio).all() or (audio.size and np.max(np.abs(audio)) > 1.05):
+                    raise ValueError("PCM must contain finite samples in the range [-1, 1].")
             else:
                 command = json.loads(message.get("text") or "{}")
-                if command.get("type") != "stop":
+                if not isinstance(command, dict) or command.get("type") != "stop":
                     raise ValueError("Expected float32 PCM or a stop message.")
                 audio = np.empty(0, dtype=np.float32)
                 final = True

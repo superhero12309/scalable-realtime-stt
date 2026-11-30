@@ -111,6 +111,10 @@ class WebSocketTests(unittest.IsolatedAsyncioTestCase):
         for count in (2, 4):
             session_ids = await asyncio.gather(*(run_user(index % 2 == 0) for index in range(count)))
             self.assertEqual(len(set(session_ids)), count)
+        with urlopen("http://127.0.0.1:8000/health") as response:
+            health = json.load(response)
+        if health["batching"]:
+            self.assertGreater(health["metrics"]["max_model_batch"], 1, "scheduler never executed an actual model batch")
 
     async def test_stereo_resampling_and_repeat_silence_sessions(self) -> None:
         for _ in range(2):

@@ -75,6 +75,29 @@ class StreamingTests(unittest.TestCase):
         self.assertGreater(state.encoder_cache[2].item(), 0)
         self.assertIsNotNone(state.hypotheses[0].dec_state)
 
+    def test_true_batch_matches_independent_decoding(self) -> None:
+        audio, _ = load_audio(Path("results/jfk.flac"))
+        recordings = [audio, np.zeros_like(audio), audio[48_000:], np.zeros(42_157, dtype=np.float32)]
+        references = []
+        for recording in recordings:
+            state = self.engine.new_stream(SAMPLE_RATE)
+            for start in range(0, len(recording), 1600):
+                self.engine.push_audio(state, recording[start : start + 1600], final=start + 1600 >= len(recording))
+            references.append(state.transcript)
+        for count in (2, 4):
+            states = [self.engine.new_stream(SAMPLE_RATE) for _ in range(count)]
+            calls_before = self.engine.model_calls
+            observed_sizes = []
+            for start in range(0, len(audio), 1600):
+                requests = [(state, recording[start : start + 1600], start + 1600 >= len(recording))
+                            for state, recording in zip(states, recordings[:count]) if start < len(recording)]
+                for updates in self.engine.push_batch(requests):
+                    observed_sizes.extend(update["batch_size"] for update in updates if update["type"] == "partial")
+            self.assertEqual([state.transcript for state in states], references[:count])
+            self.assertIn(count, observed_sizes)
+            self.assertLess(self.engine.model_calls - calls_before, sum(state.steps for state in states))
+            self.assertEqual(len({state.encoder_cache[0].data_ptr() for state in states}), count)
+
 
 if __name__ == "__main__":
     unittest.main()

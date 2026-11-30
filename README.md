@@ -4,8 +4,8 @@ Dự án dùng NVIDIA NeMo FastConformer + RNN-T, ưu tiên kiểm chứng từn
 đoạn trên RTX 4060 Laptop 8 GB. Checkpoint mặc định nhận dạng **tiếng Anh**;
 không tuyên bố hỗ trợ tiếng Việt. Tài liệu này viết bằng tiếng Việt.
 
-Đã kiểm chứng Phase 0 và native cache-aware streaming trên GPU. Phase 2
-bổ sung các phiên độc lập dùng chung một model; chưa có dynamic batching.
+Đã kiểm chứng Phase 0, native cache-aware streaming, các phiên độc lập và
+**true GPU batching** dùng chung một model. Đang bổ sung benchmark scalability.
 
 ```text
 Tệp âm thanh → đọc/mono/resample 16 kHz → NeMo FastConformer → RNN-T → văn bản + RTF
@@ -121,8 +121,8 @@ ffmpeg -i input.m4a -ac 1 -ar 16000 speech.wav
    cho một người dùng; quyền tab audio cần kiểm tra thủ công.
 2. Phase 2: tách buffer/cache/hypothesis cho từng phiên, dùng chung model,
    worker GPU tuần tự; kiểm thử lần lượt hai rồi bốn người dùng.
-3. Phase 3: scheduler công bằng, hàng đợi có giới hạn. Chỉ gọi là dynamic
-   batching nếu nhiều trạng thái được đưa vào **một** lần suy luận GPU.
+3. Phase 3 (đã đạt): scheduler công bằng, hàng đợi có giới hạn và true
+   dynamic batching đã kiểm tra với hai/bốn trạng thái trong một model call.
 4. Phase 4: client phát âm thanh theo thời gian thực; tăng 1/2/4/8/16/32
    người dùng khi độ trễ và VRAM cho phép. Đo trung bình/P95 độ trễ, queue,
    RTF, throughput, bộ nhớ, quá tải và công bằng.
@@ -169,6 +169,9 @@ Các biến môi trường tùy chọn (đặt trước `python app.py`):
 | `STT_MAX_FRAME_SECONDS` | `0.5` | giới hạn mỗi gói PCM |
 | `STT_IDLE_TIMEOUT` | `120` | ngắt phiên không gửi dữ liệu (s) |
 | `STT_MAX_SESSIONS` | `4` | giới hạn số kết nối đang giữ state |
+| `STT_BATCHING` | `1` | `0` để đối chiếu worker tuần tự, `1` để gom GPU batch |
+| `STT_MAX_BATCH_SIZE` | `4` | giới hạn gom các phiên khác nhau |
+| `STT_MAX_WAIT_MS` | `30` | deadline gom batch từ tác vụ đầu tiên (ms) |
 
 Worklet gộp kênh thành mono, gửi gói 80 ms và báo sample rate thực của
 AudioContext. Server cũng nhận được stereo interleaved khi client khác báo
@@ -224,14 +227,47 @@ hay khả năng phục vụ nhiều người dùng từ bảng nhận dạng t�
 
 ## Nguồn API và giới hạn
 
-Scheduler hiện chạy tuần tự (`max_batch_size=1`, không đợi gom batch).
-Đây **không phải GPU batching**. Mỗi phiên chờ kết quả trước khi gửi tác vụ
-kế tiếp vào scheduler; tác vụ mới vào cuối hàng đợi nên không thể chen lên
-trước các phiên đang chờ. Scheduler có giới hạn pending, hủy tác vụ còn
-trong queue khi client ngắt và truyền lỗi worker về đúng client. Năm unit
-test không tải model đã đạt trên cả Python Windows và WSL2, bao gồm lỗi
-worker và tiếp tục giải phóng phiên. Trường `queue_wait_ms` đo từ enqueue
-đến dispatch; `processing_ms` đo cả lượt xử lý worker, không phải GPU thuần.
+Mỗi phiên chờ kết quả trước khi gửi tác vụ kế tiếp vào scheduler; tác vụ mới
+vào cuối hàng đợi nên không thể chen lên trước các phiên đang chờ. Mỗi
+per-user queue chứa tối đa một tác vụ. Scheduler đợi tối đa 30 ms tính từ
+tác vụ đầu tiên, hoặc dispatch khi đủ bốn phiên. Giới hạn này chỉ là thời
+gian gom batch, không phải cam kết tổng queue wait khi GPU đang bận.
+Scheduler có giới hạn pending, hủy tác vụ trong queue khi client ngắt và
+truyền lỗi worker về client. Năm unit test không tải model đã đạt trên cả
+Python Windows và WSL2, gồm lỗi worker và tiếp tục giải phóng phiên.
+
+`STT_BATCHING=0` dùng đúng cùng đường suy luận với batch size 1 và wait 0,
+là baseline tuần tự. `STT_BATCHING=1` gom được các phiên sẵn sàng: feature
+preprocessing/resampling vẫn chạy theo từng phiên, nhưng encoder và RNN-T
+chạy **một lần** trên tensor batch, không gọi model riêng cho từng người.
+
+Model 2.5.3 có attention cache `[17,B,70,512]`, convolution cache
+`[17,B,512,8]` và length `[B]`; ghép hai cache đầu trên trục 1, length trên
+trục 0. Hypothesis là danh sách một phần tử mỗi phiên, hỗ trợ greedy batched
+RNN-T. First chunk có `drop_extra_pre_encoded=0`, còn chunk tiếp theo cần
+bỏ pre-encoded context; final chunk cũng có cờ keep-output khác. Những loại
+không tương thích được tách nhóm. Features khác độ dài được pad và giữ
+length thật. Sau một lần model call, cache được tách/copy về đúng phiên.
+Không chỉnh sửa mã nguồn NeMo.
+
+Kiểm thử model thật với batch 2/4 đã so sánh transcript chính xác với chạy
+độc lập, gồm silence và các tệp kết thúc khác thời điểm. Cache storage của
+các phiên khác nhau; model-call count ít hơn tổng chunk count, batch size
+thật có giá trị 2/4. `GET /health` công bố histogram batch thực để kiểm tra
+trường hợp nhiều client nhưng vẫn chỉ chạy batch 1.
+Regression qua server ở chế độ batching cũng đã đạt: 14 kiểm thử
+audio/scheduler/network, năm kiểm thử GPU riêng được báo skipped trong lượt
+này. Lượt GPU riêng đạt 14 kiểm thử audio/scheduler/model; năm kiểm thử
+network được báo skipped. Không có kiểm thử thất bại bị ẩn.
+
+`queue_wait_ms` đo enqueue → dispatch; `processing_ms` đo cả lượt worker
+(có DSP và có thể vài nhóm chunk), không phải GPU thuần. `inference_ms` là
+wall time đồng bộ của một model call; `gpu_ms` dùng CUDA events. Hai giá
+trị cùng một batch được đính kèm mỗi item để phản ánh độ trễ item trải qua,
+nhưng tổng GPU time trong `/health` chỉ cộng mỗi model call **một lần**.
+CUDA event elapsed bao gồm khoảng trống điều phối trên CUDA timeline;
+không phải phép cộng thời gian từng kernel từ profiler. Chỉ reset counters
+bằng `POST /metrics/reset` khi mọi phiên đã kết thúc.
 
 ```bash
 python -m unittest discover -s tests -p test_scheduler.py -v
