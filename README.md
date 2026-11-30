@@ -4,8 +4,8 @@ Dự án dùng NVIDIA NeMo FastConformer + RNN-T, ưu tiên kiểm chứng từn
 đoạn trên RTX 4060 Laptop 8 GB. Checkpoint mặc định nhận dạng **tiếng Anh**;
 không tuyên bố hỗ trợ tiếng Việt. Tài liệu này viết bằng tiếng Việt.
 
-Đã kiểm chứng Phase 0 và **Phase 1: native cache-aware streaming cho một
-người dùng** trên GPU. Chưa có nhiều người dùng hoặc dynamic batching.
+Đã kiểm chứng Phase 0 và native cache-aware streaming trên GPU. Phase 2
+bổ sung các phiên độc lập dùng chung một model; chưa có dynamic batching.
 
 ```text
 Tệp âm thanh → đọc/mono/resample 16 kHz → NeMo FastConformer → RNN-T → văn bản + RTF
@@ -20,7 +20,7 @@ kiểm tra âm thanh mà không tải model. `app.py` quản lý FastAPI, WebSoc
 vòng đời phiên. `static/index.html` là giao diện không framework;
 `static/worklet.js` thu âm PCM. `tests/test_streaming.py` kiểm tra model thật,
 `tests/test_websocket.py` kiểm tra server thật; cả hai nhóm cần bật riêng.
-Chưa cần `scheduler.py` trong giai đoạn một người dùng.
+Chưa cần `scheduler.py`: Phase 2 dùng một worker GPU tuần tự.
 
 ## Môi trường và cài đặt
 
@@ -126,7 +126,7 @@ ffmpeg -i input.m4a -ac 1 -ar 16000 speech.wav
    người dùng khi độ trễ và VRAM cho phép. Đo trung bình/P95 độ trễ, queue,
    RTF, throughput, bộ nhớ, quá tải và công bằng.
 
-## Chạy live transcription (Phase 1)
+## Chạy live transcription (Phase 1–2)
 
 ```bash
 source ~/.venvs/scalable-stt/bin/activate
@@ -150,7 +150,11 @@ browser cấp quyền microphone/AudioWorklet.
 
 Chạy **một tiến trình**, không dùng nhiều Uvicorn workers hay reload khi đo:
 model được nạp đúng một lần khi server khởi động. Một worker thread thực
-hiện các thao tác model. Kết nối thứ hai bị từ chối rõ ràng ở Phase 1.
+hiện các thao tác model. Mỗi WebSocket có UUID riêng và một `StreamState`
+riêng chứa waveform buffer, features, encoder cache, RNN-T hypothesis và text.
+Một phiên chỉ có một tác vụ đang chờ worker, giữ thứ tự các chunk; các phiên
+khác có thể chờ worker này mà không nhân bản model. Giới hạn mặc định bốn
+phiên; phiên vượt giới hạn bị từ chối bằng lỗi và WebSocket code 1013.
 `GET /health` cho biết số phiên đang hoạt động và model/device.
 
 Các biến môi trường tùy chọn (đặt trước `python app.py`):
@@ -163,6 +167,7 @@ Các biến môi trường tùy chọn (đặt trước `python app.py`):
 | `STT_HOST` / `STT_PORT` | `127.0.0.1` / `8000` | địa chỉ server |
 | `STT_MAX_FRAME_SECONDS` | `0.5` | giới hạn mỗi gói PCM |
 | `STT_IDLE_TIMEOUT` | `120` | ngắt phiên không gửi dữ liệu (s) |
+| `STT_MAX_SESSIONS` | `4` | giới hạn số kết nối đang giữ state |
 
 Worklet gộp kênh thành mono, gửi gói 80 ms và báo sample rate thực của
 AudioContext. Server cũng nhận được stereo interleaved khi client khác báo
@@ -203,6 +208,12 @@ lớn. Kiểm thử Chrome với âm thanh prerecorded đã đi qua microphone c
 giả lập → AudioWorklet → server → transcript, Stop rồi Start lại; không có
 JavaScript error. Ảnh kiểm tra ở `results/browser.png`. Đây không phải xác
 nhận microphone vật lý hoặc thao tác chọn tab của người dùng.
+Phase 2 đã kiểm tra hai rồi bốn người dùng đồng thời, phát JFK xen kẽ với
+silence ở tốc độ thực. Mỗi update có đúng session ID; phiên silence luôn
+rỗng trong khi phiên speech có nội dung đúng. Kiểm tra giới hạn phiên,
+disconnect/reconnect, stereo/resample và Stop đều đạt. Tổng chín kiểm thử
+audio/network đạt, bốn kiểm thử model riêng được báo skipped trong lượt
+network (đã chạy đạt bằng lệnh model ở trên).
 Tám kiểm thử audio/model đã đạt, bao gồm bốn phút audio silence chạy tăng
 tốc với hơn 1000 bước suy luận, xác nhận audio/features/context có giới hạn
 và không reset cache. Đây là kiểm tra tính đúng, không phải benchmark real-time.

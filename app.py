@@ -1,4 +1,4 @@
-"""Single-process FastAPI server with one shared NeMo model and one live user."""
+"""Single-process FastAPI server with one shared model and isolated live sessions."""
 
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
@@ -19,6 +19,7 @@ from asr import DEFAULT_MODEL, StreamingTranscriber
 ROOT = Path(__file__).resolve().parent
 MAX_FRAME_SECONDS = float(os.getenv("STT_MAX_FRAME_SECONDS", "0.5"))
 IDLE_TIMEOUT = float(os.getenv("STT_IDLE_TIMEOUT", "120"))
+MAX_SESSIONS = int(os.getenv("STT_MAX_SESSIONS", "4"))
 
 
 @asynccontextmanager
@@ -53,7 +54,7 @@ def index() -> FileResponse:
 
 @app.get("/health")
 def health() -> dict:
-    return {"ready": True, "active_sessions": len(app.state.active), "max_sessions": 1,
+    return {"ready": True, "active_sessions": len(app.state.active), "max_sessions": MAX_SESSIONS,
             "model": app.state.engine.checkpoint, "device": str(app.state.engine.device),
             "batching": False}
 
@@ -62,8 +63,8 @@ def health() -> dict:
 async def transcribe(websocket: WebSocket) -> None:
     """Receive bounded interleaved float32 PCM and send cumulative hypotheses."""
     await websocket.accept()
-    if app.state.active:
-        await websocket.send_json({"type": "error", "message": "Phase 1 supports one live user. Try again after that recording stops."})
+    if len(app.state.active) >= MAX_SESSIONS:
+        await websocket.send_json({"type": "error", "message": "Server session limit reached. Try again after another recording stops."})
         await websocket.close(code=1013)
         return
     session_id = uuid.uuid4().hex

@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import unittest
+from urllib.request import urlopen
 
 import numpy as np
 
@@ -49,16 +50,23 @@ class WebSocketTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("fellow americans", updates[-1]["text"].lower())
         self.assertGreater(len(updates), 20)
 
-    async def test_reject_second_user_and_reconnect_after_disconnect(self) -> None:
+    async def test_session_limit_and_reconnect_after_disconnect(self) -> None:
         from websockets.asyncio.client import connect
 
-        first, first_id = await self.connect()
+        with urlopen("http://127.0.0.1:8000/health") as response:
+            limit = json.load(response)["max_sessions"]
+        sockets = []
+        first_id = None
         try:
+            for _ in range(limit):
+                socket, first_id = await self.connect()
+                sockets.append(socket)
             async with connect("ws://127.0.0.1:8000/ws") as second:
                 error = json.loads(await second.recv())
                 self.assertEqual(error["type"], "error")
         finally:
-            await first.close()
+            for socket in sockets:
+                await socket.close()
         # The close handshake completes before reconnect; server cleanup is on
         # the same event loop and does not depend on an arbitrary cache reset.
         next_socket, next_id = await self.connect()
@@ -66,6 +74,43 @@ class WebSocketTests(unittest.IsolatedAsyncioTestCase):
         await next_socket.send(json.dumps({"type": "stop"}))
         self.assertEqual(json.loads(await next_socket.recv())["type"], "final")
         await next_socket.close()
+
+    async def test_independent_two_then_four_users(self) -> None:
+        audio, _ = load_audio(Path("results/jfk.flac"))
+
+        async def run_user(speech: bool):
+            socket, session_id = await self.connect()
+            updates = []
+
+            async def receive():
+                async for message in socket:
+                    update = json.loads(message)
+                    self.assertNotEqual(update["type"], "error", update)
+                    self.assertEqual(update["session_id"], session_id)
+                    updates.append(update)
+
+            receiver = asyncio.create_task(receive())
+            try:
+                started = asyncio.get_running_loop().time()
+                for start in range(0, len(audio), 1600):
+                    samples = audio[start : start + 1600] if speech else np.zeros(1600, dtype=np.float32)
+                    await socket.send(samples.astype("<f4").tobytes())
+                    await asyncio.sleep(max(0, started + (start + 1600) / 16_000 - asyncio.get_running_loop().time()))
+                await socket.send(json.dumps({"type": "stop"}))
+                await asyncio.wait_for(receiver, timeout=20)
+            finally:
+                receiver.cancel()
+                await socket.close()
+            text = updates[-1]["text"].lower()
+            if speech:
+                self.assertIn("fellow americans", text)
+            else:
+                self.assertEqual(text, "", "another user's speech leaked into a silence session")
+            return session_id
+
+        for count in (2, 4):
+            session_ids = await asyncio.gather(*(run_user(index % 2 == 0) for index in range(count)))
+            self.assertEqual(len(set(session_ids)), count)
 
     async def test_stereo_resampling_and_repeat_silence_sessions(self) -> None:
         for _ in range(2):
