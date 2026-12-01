@@ -108,6 +108,21 @@ class MediaAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("fellow americans", original["final_text"].lower())
         await self.assert_clean()
 
+    async def test_repeated_english_speech_survives_file_window_boundaries(self):
+        import numpy as np
+        import soundfile as sf
+        from asr import load_audio
+
+        audio, _ = load_audio(Path("results/jfk.flac"))
+        repeated = Path(self.directory.name) / "repeated.wav"
+        sf.write(repeated, np.tile(audio, 2), 16000)
+        messages = await self.messages({"language": "en-US"}, repeated)
+        result = messages[-1]
+        self.assertEqual(result["type"], "result", messages)
+        self.assertEqual(result["text"].lower().count("fellow americans"), 2, result)
+        self.assertTrue(result["text"].lower().rstrip(". ").endswith("for your country"), result)
+        await self.assert_clean()
+
     async def test_no_audio_and_private_url_fail_without_leaking_session(self):
         messages = await self.messages({}, self.silent)
         self.assertEqual(messages[-1]["type"], "error")
@@ -145,6 +160,23 @@ class MediaAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result["language"], "vi-VN", result)
         self.assertTrue(result["translation"], result)
         self.assertNotIn("translation_error", result)
+        await self.assert_clean()
+
+    @unittest.skipUnless(os.getenv("STT_SHORTS_AUDIO"), "set STT_SHORTS_AUDIO to the 57s Vietnamese stall regression fixture")
+    async def test_continuous_vietnamese_keeps_transcribing_past_18_seconds(self):
+        messages = await self.messages({"language": "auto"}, Path(os.environ["STT_SHORTS_AUDIO"]))
+        result = messages[-1]
+        self.assertEqual(result["type"], "result", messages)
+        self.assertGreater(result["duration_seconds"], 54)
+        self.assertEqual(result["language"], "vi-VN")
+        self.assertGreater(len(result["text"]), 1000)
+        self.assertIn("cuối cùng", result["text"].lower())
+        self.assertIn("chia sẻ", result["text"].lower())
+        progress = [message for message in messages if message["type"] == "progress"]
+        at_20 = next(message for message in progress if message["processed_seconds"] >= 20)
+        at_45 = next(message for message in progress if message["processed_seconds"] >= 45)
+        self.assertGreater(len(at_45["text"]), len(at_20["text"]) + 200)
+        self.assertEqual([m["processed_seconds"] for m in progress], sorted(m["processed_seconds"] for m in progress))
         await self.assert_clean()
 
 

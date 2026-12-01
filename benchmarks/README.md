@@ -15,6 +15,7 @@ independent speakers, WER, word-level latency, or production guarantees.
 - [ASR plus CPU translation, 1/2/4/8 clients](2026-12-01-translation-cpu.json).
 - [ASR plus GPU translation, 1/4/8 clients](2026-12-01-translation-gpu.json).
 - [Full YouTube URL pipeline verification, 19-minute video](2026-12-01-youtube.json).
+- [Vietnamese Shorts stall regression, before/after](2026-12-01-shorts-regression.json).
 
 The short ASR run sampled cleanup too early after a WebSocket close and
 stopped at 16. The harness now polls for up to 5 seconds. The longer run

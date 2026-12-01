@@ -13,7 +13,7 @@ import numpy as np
 import soundfile as sf
 from starlette.formparsers import MultiPartException
 
-from media import MediaBodyLimit, download_media, download_direct_media, extract_audio, validate_public_url, youtube_url, resolve_youtube
+from media import MediaBodyLimit, download_media, download_direct_media, extract_audio, validate_public_url, youtube_url, resolve_youtube, merge_media_text, transcribe_audio
 
 
 class MediaTests(unittest.IsolatedAsyncioTestCase):
@@ -50,6 +50,43 @@ class MediaTests(unittest.IsolatedAsyncioTestCase):
         with patch("media.httpx.AsyncClient", return_value=client), patch("media.validate_public_url", AsyncMock()):
             await download_media("https://example.com/a", self.output)
         self.assertEqual(self.output.read_bytes(), b"media bytes")
+
+    def test_merge_overlapping_words_preserves_tail_and_new_speech(self):
+        self.assertEqual(merge_media_text("Đầu tiên, giao dịch với Hải quân.", "giao dịch với hải quân để đổi lấy tiền."),
+                         "Đầu tiên, giao dịch với hải quân để đổi lấy tiền.")
+        self.assertEqual(merge_media_text("First sentence.", "New content."), "First sentence. New content.")
+        self.assertEqual(merge_media_text("", "Hello"), "Hello")
+        self.assertEqual(merge_media_text("Hello", ""), "Hello")
+        self.assertEqual(merge_media_text("你好世界朋友", "世界朋友再见"), "你好世界朋友再见")
+        previous = "One two three. Four five six. One two"
+        current = "One two three. Four five six."
+        merged = merge_media_text(previous, current, previous.rfind("One two"))
+        self.assertEqual(merged.lower().count("one two three"), 2)
+
+    async def test_file_windows_cover_tail_with_bounded_context_and_monotonic_progress(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import Mock
+
+        sf.write(self.source, np.zeros(9 * 16000, dtype=np.float32), 16000)
+        states = []
+        def new_stream(*args):
+            state = SimpleNamespace(total_samples=0, detected_language="en-US", transcript="")
+            states.append(state)
+            return state
+        async def submit(session_id, request):
+            state, block, final = request
+            state.total_samples += len(block)
+            state.transcript = "one two three"
+        scheduler = SimpleNamespace(submit=submit, cancel=Mock())
+        engine = SimpleNamespace(new_stream=new_stream, streaming_cfg=SimpleNamespace(shift_size=[32, 32]), hop=160)
+        with ThreadPoolExecutor(max_workers=1) as worker, patch("media.MEDIA_WINDOW_SECONDS", 4), patch("media.MEDIA_OVERLAP_SECONDS", 1):
+            updates = [update async for update in transcribe_audio(self.source, "en-US", "test", engine, scheduler, worker)]
+        self.assertEqual([state.total_samples for state in states], [64000, 64000, 48000])
+        progress = [update["processed_seconds"] for update in updates if update["type"] == "progress"]
+        self.assertEqual(progress, sorted(set(progress)))
+        self.assertEqual(updates[-1]["duration_seconds"], 9)
+        self.assertEqual(updates[-1]["type"], "transcript")
+        scheduler.cancel.assert_called_once_with("test")
 
     async def test_youtube_routes_only_single_videos_and_preserves_bounded_download(self):
         canonical = "https://www.youtube.com/watch?v=5MuIMqhT8DM"

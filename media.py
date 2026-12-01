@@ -1,6 +1,7 @@
 """Bounded media downloads, local FFmpeg decoding, and shared-worker transcription."""
 
 import asyncio
+from difflib import SequenceMatcher
 import ipaddress
 import json
 import logging
@@ -23,6 +24,9 @@ MAX_MEDIA_BYTES = int(os.getenv("STT_MAX_MEDIA_MB", "500")) * 1024**2
 MAX_MEDIA_SECONDS = float(os.getenv("STT_MAX_MEDIA_SECONDS", "3600"))
 DOWNLOAD_TIMEOUT = float(os.getenv("STT_DOWNLOAD_TIMEOUT", "180"))
 DECODE_TIMEOUT = float(os.getenv("STT_DECODE_TIMEOUT", "300"))
+MEDIA_WINDOW_SECONDS = 12
+MEDIA_OVERLAP_SECONDS = 2
+MEDIA_TEXT_UNITS = re.compile(r"[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af]|\w+")
 YOUTUBE_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36"
 BODY_LIMIT_MESSAGE = "Media request exceeds byte limit."
 
@@ -233,28 +237,73 @@ async def extract_audio(source: Path, destination: Path) -> float:
     return info.duration
 
 
+def merge_media_text(previous: str, current: str, tail_start: int = 0) -> str:
+    """Replace the overlapping tail using shared words; preserve unmatched text."""
+    if not previous or not current:
+        return previous or current
+    # CJK characters are separate alignment units; other scripts use words.
+    left = list(MEDIA_TEXT_UNITS.finditer(previous, tail_start))[-24:]
+    right = list(MEDIA_TEXT_UNITS.finditer(current))[:24]
+    matcher = SequenceMatcher(None, [word.group().casefold() for word in left],
+                              [word.group().casefold() for word in right], autojunk=False)
+    matches = [block for block in matcher.get_matching_blocks() if block.size >= 3 and block.b <= 8]
+    if matches:
+        anchor = max(matches, key=lambda block: (block.size, block.a))
+        return (previous[:left[anchor.a].start()] + current[right[anchor.b].start():]).strip()
+    return previous.rstrip() + " " + current.lstrip()
+
+
 async def transcribe_audio(path: Path, language: str, session_id: str, engine, scheduler, worker):
-    """Feed bounded blocks through the existing fair GPU worker, without reloading weights."""
-    state = await asyncio.get_running_loop().run_in_executor(worker, engine.new_stream, 16000, language)
+    """Decode bounded overlapping file utterances through the shared GPU worker.
+
+    Some continuous speech makes the RNNT predictor fall into blank-only output,
+    even with full-file inference. Independent file windows bound that context;
+    each window still uses native streaming caches. Live sessions are unchanged.
+    """
+    state = None
     try:
         with sf.SoundFile(path) as audio:
             block_samples = engine.streaming_cfg.shift_size[1] * engine.hop
             duration = audio.frames / audio.samplerate
             last_progress = -1.0
-            while True:
-                block = audio.read(block_samples, dtype="float32")
-                final = len(block) == 0
-                await scheduler.submit(session_id, (state, block, final))
-                processed = min(state.total_samples / 16000, duration)
-                if final:
-                    detected, method = await resolve_language(language, state.detected_language, state.transcript)
-                    yield {"type": "transcript", "text": state.transcript, "language": detected, "language_detection": method,
-                           "duration_seconds": duration}
+            committed, detected = "", None
+            start, processed, tail_start = 0, 0.0, 0
+            while start < audio.frames:
+                end = min(start + MEDIA_WINDOW_SECONDS * 16000, audio.frames)
+                audio.seek(start)
+                next_tail_start = tail_start
+                state = await asyncio.get_running_loop().run_in_executor(worker, engine.new_stream, 16000, language)
+                while True:
+                    remaining = end - audio.tell()
+                    block = audio.read(min(block_samples, remaining), dtype="float32")
+                    final = remaining == 0
+                    await scheduler.submit(session_id, (state, block, final))
+                    detected = detected or state.detected_language
+                    processed = max(processed, min((start + state.total_samples) / 16000, duration))
+                    text = merge_media_text(committed, state.transcript, tail_start)
+                    if audio.tell() <= end - MEDIA_OVERLAP_SECONDS * 16000:
+                        # Anchor only in the previous window's actual audio
+                        # overlap (plus three words for decoder delay). Matching
+                        # older words can wrongly erase a repeated sentence.
+                        units = list(MEDIA_TEXT_UNITS.finditer(text))
+                        next_tail_start = units[max(0, len(units) - 3)].start() if units else len(text)
+                    if final:
+                        committed = text
+                        break
+                    # Wait until the new window has consumed its overlap before
+                    # publishing it; otherwise a short partial rewinds old text.
+                    overlap_ready = start == 0 or state.total_samples >= MEDIA_OVERLAP_SECONDS * 16000
+                    if overlap_ready and processed - last_progress >= 1:
+                        last_progress = processed
+                        yield {"type": "progress", "processed_seconds": processed, "duration_seconds": duration,
+                               "text": text, "preview": text[-600:], "language": detected}
+                if end == audio.frames:
                     break
-                if processed - last_progress >= 1:
-                    last_progress = processed
-                    yield {"type": "progress", "processed_seconds": processed, "duration_seconds": duration,
-                           "text": state.transcript, "preview": state.transcript[-600:], "language": state.detected_language}
+                start = end - MEDIA_OVERLAP_SECONDS * 16000
+                tail_start = next_tail_start
+            detected, method = await resolve_language(language, detected, committed)
+            yield {"type": "transcript", "text": committed, "language": detected, "language_detection": method,
+                   "duration_seconds": duration}
     finally:
         scheduler.cancel(session_id)
         state = None

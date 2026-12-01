@@ -1,0 +1,38 @@
+{
+  "url": "https://www.youtube.com/shorts/t7Ipu6UAp_E",
+  "fix": "Media uses independent <=12s streaming utterances with 2s audio overlap and text alignment; live cache state is unchanged.",
+  "modes": {
+    "auto": {
+      "duration_seconds": 56.912125,
+      "before_characters": 315,
+      "after_characters": 1172,
+      "characters_at_20s": 431,
+      "characters_at_45s": 951,
+      "final_speech_present": true,
+      "language": "vi-VN",
+      "progress_monotonic": true
+    },
+    "vi-VN": {
+      "duration_seconds": 56.912125,
+      "before_characters": 315,
+      "after_characters": 1172,
+      "characters_at_20s": 431,
+      "characters_at_45s": 951,
+      "final_speech_present": true,
+      "language": "vi-VN",
+      "progress_monotonic": true
+    }
+  },
+  "english_boundary_regression": "Two repeated JFK utterances remain present after restricting text anchors to the actual audio overlap.",
+  "browser": {
+    "url": "https://www.youtube.com/shorts/t7Ipu6UAp_E",
+    "characters": 1172,
+    "final_speech_present": true,
+    "errors": []
+  },
+  "tests": {
+    "passed": 56,
+    "skipped": 5,
+    "log": "results/shorts-regression-final.log"
+  }
+}

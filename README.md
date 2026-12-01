@@ -27,6 +27,14 @@ xác minh điều này (`results/browser-live-parallel.png`). Số đo tải m�
 Chọn nguồn sẵn giúp tránh chờ nhận diện auto. Model dịch CPU có thể chậm
 khi câu dài hoặc nhiều phiên; có thể chọn GPU FP16 khi còn đủ VRAM.
 
+File video/audio được nhận dạng bằng các cửa sổ tối đa 12 giây, chồng 2 giây
+để giữ lời ở điểm nối. Mỗi cửa sổ có cache native riêng, vẫn dùng chung model
+và fair scheduler; ghép phần đuôi/đầu bằng các từ trùng nhau. Cách này tránh
+trường hợp RNNT ngừng sinh chữ khi giữ ngữ cảnh dài trên lời nói liên tục.
+Tiến độ luôn tính trên thời lượng gốc, không cộng phần chồng. Phiên microphone
+và tab live vẫn giữ cache liên tục, không áp dụng cửa sổ file. Việc ghép theo
+từ có thể còn lặp hoặc sai từ ở biên nếu model nhận dạng hai lượt khác nhau.
+
 ```text
 Microphone / tab → AudioWorklet PCM → WebSocket → resample liên tục
   → features có overlap → encoder cache + RNN-T hypothesis → bản gốc
@@ -238,11 +246,23 @@ Nhóm không có cờ môi trường tương ứng được báo skip rõ ràng.
 
 ```bash
 STT_TEST_MEDIA=1 STT_VI_AUDIO=/path/to/vietnamese.wav python -m unittest discover -s tests -p test_media_api.py -k vietnamese -v
+# Regression clip Shorts tiếng Việt ~57s bị đứng transcript sau ~18s:
+STT_TEST_MEDIA=1 STT_SHORTS_AUDIO=/path/to/shorts.wav python -m unittest discover -s tests -p test_media_api.py -k continuous_vietnamese -v
 ```
 
 Kiểm chứng tính năng auto/video ngày 01/12/2026:
 
-- Lượt mới nhất với `STT_TEST_SERVER=1 STT_TEST_TRANSLATION=1 STT_TEST_MEDIA=1`
+- Sửa clip Shorts `t7Ipu6UAp_E`: audio đủ 56.912 giây nhưng nhận dạng liên tục
+  chỉ sinh 315 ký tự rồi gần như đứng từ giây 18; nhận dạng cả file cũng có
+  hiện tượng tương tự. Sau khi dùng cửa sổ file 12 giây chồng 2 giây, cả auto
+  và chọn `vi-VN` trả 1172 ký tự, có lời nói tới cuối clip. Điểm ghép chỉ tìm
+  trong vùng audio chồng để tránh xóa nhầm câu lặp. Test English lặp JFK hai
+  lần qua điểm nối giữ đủ hai câu. Lượt cuối **56 test đạt, 5 test GPU riêng
+  được skip** (`results/shorts-regression-final.log`). Chrome đã chạy lại đúng
+  link Shorts, thấy đủ câu cuối và không JavaScript error; ảnh cục bộ:
+  `results/browser-shorts-fixed.png`. Metadata trước/sau:
+  [`benchmarks/2026-12-01-shorts-regression.json`](benchmarks/2026-12-01-shorts-regression.json).
+- Lượt trước khi thêm cửa sổ file với `STT_TEST_SERVER=1 STT_TEST_TRANSLATION=1 STT_TEST_MEDIA=1`
   và fixture Việt: **52 test đạt, 5 test GPU nạp model riêng được skip**;
   log `results/youtube-scale-final-tests.log`. Bao gồm hai video và một phiên
   live chạy cùng model, giới hạn admission, hủy extractor, thời điểm CDN cho
