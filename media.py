@@ -5,10 +5,13 @@ import ipaddress
 import json
 import logging
 import os
+import re
 from pathlib import Path
 import socket
 import subprocess
-from urllib.parse import urljoin, urlsplit
+import sys
+import time
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import httpx
 import soundfile as sf
@@ -20,6 +23,7 @@ MAX_MEDIA_BYTES = int(os.getenv("STT_MAX_MEDIA_MB", "500")) * 1024**2
 MAX_MEDIA_SECONDS = float(os.getenv("STT_MAX_MEDIA_SECONDS", "3600"))
 DOWNLOAD_TIMEOUT = float(os.getenv("STT_DOWNLOAD_TIMEOUT", "180"))
 DECODE_TIMEOUT = float(os.getenv("STT_DECODE_TIMEOUT", "300"))
+YOUTUBE_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/153.0.0.0 Safari/537.36"
 BODY_LIMIT_MESSAGE = "Media request exceeds byte limit."
 
 
@@ -74,37 +78,128 @@ async def validate_public_url(url: str) -> None:
         raise ValueError("URL phải trỏ tới máy chủ công khai; không hỗ trợ localhost hoặc địa chỉ mạng nội bộ.")
 
 
+def youtube_url(url: str) -> str | None:
+    """Canonical single-video URL; timestamps do not trim the transcript."""
+    parsed = urlsplit(url)
+    host = (parsed.hostname or "").lower()
+    if host not in {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtube-nocookie.com"}:
+        return None
+    if parsed.scheme not in {"http", "https"} or parsed.username or parsed.password or parsed.port not in {None, 80, 443}:
+        raise ValueError("Link YouTube không hợp lệ.")
+    parts = parsed.path.strip("/").split("/")
+    video = parts[0] if host == "youtu.be" else (
+        parse_qs(parsed.query).get("v", [""])[0] if parsed.path == "/watch" else
+        parts[1] if len(parts) == 2 and parts[0] in {"shorts", "embed", "live"} else "")
+    if len(video) != 11 or any(c not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-" for c in video):
+        raise ValueError("Hãy nhập link một video YouTube, không dùng playlist hoặc kênh.")
+    return "https://www.youtube.com/watch?v=" + video
+
+
+async def resolve_youtube(url: str) -> tuple[str, dict]:
+    """Resolve one public audio stream in a cancellable, isolated extractor process."""
+    process = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "yt_dlp", "--ignore-config", "--no-plugin-dirs", "--no-playlist",
+        "--no-progress", "--skip-download", "--dump-single-json", "--socket-timeout", "20", "--retries", "1",
+        "--user-agent", YOUTUBE_USER_AGENT,
+        "--js-runtimes", os.getenv("STT_YTDLP_JS_RUNTIME", "deno:" + str(Path.home() / ".deno/bin/deno")),
+        "-f", "bestaudio[protocol=https]/best[protocol=https]", "--", url,
+        stdin=subprocess.DEVNULL, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        stdout, stderr = await asyncio.wait_for(process.communicate(), DOWNLOAD_TIMEOUT)
+    except BaseException:
+        if process.returncode is None:
+            process.kill()
+        await process.wait()
+        raise
+    if process.returncode:
+        logging.warning("YouTube extractor: %s", stderr.decode(errors="replace")[-2000:])
+        raise ValueError("Không lấy được audio YouTube. Video có thể bị giới hạn, yêu cầu đăng nhập, hoặc YouTube chặn truy cập từ máy chủ. Hãy thử video công khai khác hoặc upload file.")
+    info = json.loads(stdout)
+    if info.get("is_live") or info.get("live_status") == "is_live":
+        raise ValueError("Chưa hỗ trợ livestream đang phát; hãy dùng video đã hoàn tất.")
+    if not info.get("duration") or info["duration"] > MAX_MEDIA_SECONDS:
+        raise ValueError(f"Video vượt giới hạn {MAX_MEDIA_SECONDS / 60:g} phút hoặc chưa rõ thời lượng.")
+    if (info.get("filesize") or 0) > MAX_MEDIA_BYTES:
+        raise ValueError("Audio YouTube vượt giới hạn dung lượng.")
+    stream = info.get("url", "")
+    await validate_public_url(stream)
+    # YouTube CDN checks the extractor's user agent. Never forward cookies.
+    headers = {key: value for key, value in info.get("http_headers", {}).items()
+               if key.lower() in {"user-agent", "accept", "accept-language", "referer", "sec-fetch-mode"}}
+    # Match yt-dlp's required availability delay; freshly issued CDN URLs can
+    # return 403 until this timestamp, even when their signatures are valid.
+    available_at = max(item.get("available_at") or 0 for item in [info, *info.get("requested_downloads", [])])
+    delay = max(0, available_at - time.time())
+    if delay > DOWNLOAD_TIMEOUT:
+        raise ValueError("YouTube yêu cầu chờ quá lâu trước khi tải; hãy thử lại sau.")
+    if delay:
+        await asyncio.sleep(delay + 1)
+    return stream, headers
+
+
 async def download_media(url: str, destination: Path) -> None:
+    """Support YouTube pages and direct media through the same bounded downloader."""
+    async with asyncio.timeout(DOWNLOAD_TIMEOUT):
+        canonical = youtube_url(url)
+        headers = None
+        if canonical:
+            url, headers = await resolve_youtube(canonical)
+        await download_direct_media(url, destination, headers=headers, chunked=bool(canonical))
+
+
+async def download_direct_media(url: str, destination: Path, headers: dict | None = None, chunked: bool = False) -> None:
     """Stream a direct media file with byte, time, and redirect limits."""
     async with asyncio.timeout(DOWNLOAD_TIMEOUT):
         async with httpx.AsyncClient(follow_redirects=False, timeout=30, trust_env=False) as client:
-            for _ in range(6):
+            total, redirects = 0, 0
+            while True:
                 await validate_public_url(url)
-                async with client.stream("GET", url, headers={"Accept-Encoding": "identity"}) as response:
+                request_headers = {**(headers or {}), "Accept-Encoding": "identity"}
+                if chunked:
+                    # Small range requests avoid YouTube's whole-file throttling.
+                    request_headers["Range"] = f"bytes={total}-{total + 1024 * 1024 - 1}"
+                async with client.stream("GET", url, headers=request_headers) as response:
                     if response.status_code in (301, 302, 303, 307, 308):
+                        redirects += 1
+                        if redirects > 5:
+                            raise ValueError("URL chuyển hướng quá nhiều lần.")
                         location = response.headers.get("location")
                         if not location:
                             raise ValueError("URL chuyển hướng không hợp lệ.")
                         url = urljoin(url, location)
                         continue
-                    if response.status_code != 200:
+                    if response.status_code != 200 and not (chunked and response.status_code == 206):
                         raise ValueError(f"Không tải được file từ URL (HTTP {response.status_code}).")
+                    if total and response.status_code == 200:
+                        raise ValueError("Máy chủ không tiếp tục tải theo byte range.")
+                    expected_end = resource_size = None
+                    if response.status_code == 206:
+                        match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", response.headers.get("content-range", ""))
+                        if not match:
+                            raise ValueError("Máy chủ trả Content-Range không hợp lệ.")
+                        start, expected_end, resource_size = map(int, match.groups())
+                        if start != total or expected_end < start or expected_end >= resource_size or resource_size > MAX_MEDIA_BYTES:
+                            raise ValueError("Khoảng byte hoặc dung lượng media không hợp lệ.")
                     content_type = response.headers.get("content-type", "").lower()
                     if "text/html" in content_type or "application/xhtml" in content_type or "application/json" in content_type:
                         raise ValueError("Đây là link trang/API, không phải file media trực tiếp. Hãy upload file hoặc dùng URL MP4/audio.")
                     if int(response.headers.get("content-length", "0")) > MAX_MEDIA_BYTES:
                         raise ValueError("File tại URL vượt giới hạn dung lượng.")
-                    total = 0
-                    with destination.open("wb") as output:
+                    with destination.open("ab" if total else "wb") as output:
                         async for block in response.aiter_bytes(64 * 1024):
                             total += len(block)
                             if total > MAX_MEDIA_BYTES:
                                 raise ValueError("File tại URL vượt giới hạn dung lượng.")
                             output.write(block)
+                    if expected_end is not None:
+                        if total != expected_end + 1:
+                            raise ValueError("Audio tải về chưa đầy đủ.")
+                        if total < resource_size:
+                            continue
                     if total == 0:
                         raise ValueError("File tải về rỗng.")
                     return
-            raise ValueError("URL chuyển hướng quá nhiều lần.")
 
 
 async def extract_audio(source: Path, destination: Path) -> float:

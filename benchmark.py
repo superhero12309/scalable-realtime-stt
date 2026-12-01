@@ -28,11 +28,12 @@ def distribution(values: list[float]) -> dict:
             "p95": float(np.percentile(values, 95)) if values else None}
 
 
-async def open_session(server: str):
+async def open_session(server: str, language="en-US", translate=False, target_language="vi-VN"):
     websocket_url = server.replace("http://", "ws://", 1).replace("https://", "wss://", 1) + "/ws"
     socket = await connect(websocket_url, max_size=1_048_576)
     try:
-        await socket.send(json.dumps({"type": "start", "sample_rate": SAMPLE_RATE, "channels": 1}))
+        await socket.send(json.dumps({"type": "start", "sample_rate": SAMPLE_RATE, "channels": 1,
+                                      "language": language, "translate": translate, "target_language": target_language}))
         ready = json.loads(await asyncio.wait_for(socket.recv(), timeout=15))
         if ready["type"] != "ready":
             raise RuntimeError(ready.get("message", str(ready)))
@@ -46,7 +47,9 @@ async def stream_audio(socket: Any, session_id: str, audio: np.ndarray, frame_sa
                        started: float, drain_timeout: float) -> dict:
     """Send after each frame's capture time, while concurrently receiving updates."""
     result: dict[str, Any] = {"session_id": session_id, "updates": [], "error": None,
-                              "final_text": "", "processed_audio_s": 0.0, "max_send_lateness_ms": 0.0}
+                              "final_text": "", "processed_audio_s": 0.0, "max_send_lateness_ms": 0.0,
+                              "translation_updates": 0, "first_translation_s": None, "last_translation_s": None,
+                              "translation_error": None}
 
     async def receive() -> None:
         async for raw in socket:
@@ -56,6 +59,13 @@ async def stream_audio(socket: Any, session_id: str, audio: np.ndarray, frame_sa
             if update.get("session_id") != session_id:
                 raise RuntimeError("Transcript/session mapping mismatch.")
             received = time.perf_counter()
+            if update["type"] == "translation" and update.get("text"):
+                result["translation_updates"] += 1
+                result["last_translation_s"] = received - started
+                if result["first_translation_s"] is None:
+                    result["first_translation_s"] = received - started
+            elif update["type"] == "translation_error":
+                result["translation_error"] = update["message"]
             watermark = update.get("audio_processed_s", 0)
             result["processed_audio_s"] = max(result["processed_audio_s"], watermark)
             if update["type"] == "partial":
@@ -88,7 +98,7 @@ async def stream_audio(socket: Any, session_id: str, audio: np.ndarray, frame_sa
         if "elapsed_s" not in result:
             raise RuntimeError("No final transcript received.")
     except Exception as error:
-        result["error"] = str(error)
+        result["error"] = str(error) or type(error).__name__
         result["elapsed_s"] = time.perf_counter() - started
     finally:
         receiver.cancel()
@@ -98,9 +108,9 @@ async def stream_audio(socket: Any, session_id: str, audio: np.ndarray, frame_sa
 
 
 async def run_level(server: str, audio: np.ndarray, users: int, frame_samples: int,
-                    drain_timeout: float) -> dict:
+                    drain_timeout: float, language="en-US", translate=False, target_language="vi-VN") -> dict:
     await asyncio.to_thread(http_json, server, "/metrics/reset", "POST")
-    opened = await asyncio.gather(*(open_session(server) for _ in range(users)), return_exceptions=True)
+    opened = await asyncio.gather(*(open_session(server, language, translate, target_language) for _ in range(users)), return_exceptions=True)
     failures = [str(item) for item in opened if isinstance(item, BaseException)]
     sessions = [item for item in opened if not isinstance(item, BaseException)]
     health = await asyncio.to_thread(http_json, server, "/health")
@@ -108,13 +118,21 @@ async def run_level(server: str, audio: np.ndarray, users: int, frame_samples: i
     clients = await asyncio.gather(*(stream_audio(socket, session_id, audio, frame_samples, started, drain_timeout)
                                      for socket, session_id in sessions))
     elapsed = time.perf_counter() - started
-    # Close handshakes above ensure the server can free all session references.
-    after = await asyncio.to_thread(http_json, server, "/health")
+    # A WebSocket close handshake can precede the endpoint's finally block.
+    # Poll boundedly instead of mistaking that short cleanup race for a leak.
+    for _ in range(50):
+        after = await asyncio.to_thread(http_json, server, "/health")
+        if not after["active_sessions"] and not after["pending_jobs"]:
+            break
+        await asyncio.sleep(.1)
     updates = [update for client in clients for update in client["updates"]]
     processed = sum(client["processed_audio_s"] for client in clients)
     rates = [client["processed_audio_s"] / client["elapsed_s"] for client in clients]
     fairness = sum(rates) ** 2 / (users * sum(rate * rate for rate in rates)) if any(rates) else 0.0
     errors = failures + [client["error"] for client in clients if client["error"]]
+    if translate:
+        errors += [client["translation_error"] or "No translation received" for client in clients
+                   if client["translation_error"] or not client["translation_updates"]]
     metrics = after["metrics"]
     return {
         "users": users, "active_users_at_start": health["active_sessions"],
@@ -128,6 +146,10 @@ async def run_level(server: str, audio: np.ndarray, users: int, frame_samples: i
         "queue_wait_ms": distribution([update["queue_wait_ms"] for update in updates]),
         "transcript_latency_ms": distribution([update["transcript_latency_ms"] for update in updates]),
         "jain_fairness": fairness, "overloaded_sessions": len(errors), "errors": errors,
+        "first_translation_s": distribution([c["first_translation_s"] for c in clients if c["first_translation_s"] is not None]),
+        "translation_tail_s": distribution([max(0, c["last_translation_s"] - len(audio) / SAMPLE_RATE)
+                                             for c in clients if c["last_translation_s"] is not None]),
+        "clients_translated_before_stop": sum(c["first_translation_s"] is not None and c["first_translation_s"] < len(audio) / SAMPLE_RATE for c in clients),
         "dropped_audio_chunks": 0 if not errors else None,
         "unprocessed_audio_s": max(0, users * len(audio) / SAMPLE_RATE - processed),
         "max_send_lateness_ms": max((client["max_send_lateness_ms"] for client in clients), default=0),
@@ -156,6 +178,9 @@ async def main() -> None:
     parser.add_argument("--server", default="http://127.0.0.1:8000")
     parser.add_argument("--users", type=int, nargs="+", default=[1, 2, 4, 8, 16, 32])
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--language", default="en-US")
+    parser.add_argument("--translate", action="store_true")
+    parser.add_argument("--target-language", default="vi-VN")
     parser.add_argument("--frame-ms", type=int, default=80)
     parser.add_argument("--stop-p95-ms", type=float, default=1000)
     parser.add_argument("--drain-timeout", type=float, default=30)
@@ -171,6 +196,7 @@ async def main() -> None:
     audio = np.tile(audio, args.repeat)
     report = {"measured_at": datetime.now(ZoneInfo("Asia/Bangkok")).isoformat(),
               "audio": str(args.audio), "repeat": args.repeat, "frame_ms": args.frame_ms,
+              "language": args.language, "translate": args.translate, "target_language": args.target_language,
               "server_config": health, "levels": [], "stopped_reason": None}
     # A short real-time silence pass warms model kernels; counters reset per level.
     socket, session_id = await open_session(server)
@@ -184,7 +210,8 @@ async def main() -> None:
             report["stopped_reason"] = f"Next level {users} exceeds configured STT_MAX_SESSIONS={health['max_sessions']}."
             break
         print(f"Measuring {users} real-time stream(s)…", flush=True)
-        level = await run_level(server, audio, users, args.frame_ms * SAMPLE_RATE // 1000, args.drain_timeout)
+        level = await run_level(server, audio, users, args.frame_ms * SAMPLE_RATE // 1000, args.drain_timeout,
+                                args.language, args.translate, args.target_language)
         report["levels"].append(level)
         metrics = level["server_after"]["metrics"]
         p95 = level["transcript_latency_ms"]["p95"]

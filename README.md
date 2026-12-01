@@ -10,7 +10,7 @@ auto chưa nhận ra hoặc nhận sai. Chế độ này có trên cả live và
 
 Tùy chọn **Bật dịch** dùng NLLB-200 distilled 600M để dịch văn bản song song.
 Ngôn ngữ đích mặc định là **English**, có thể đổi. Tắt dịch thì không tạo
-lượt dịch mới; lượt CPU đang chạy có thể hoàn tất nhưng không hiển thị.
+lượt dịch mới; lượt suy luận đang chạy có thể hoàn tất nhưng không hiển thị.
 Bản gốc cập nhật độc lập; bản dịch có thể chậm hơn bản gốc.
 Bản dịch nhận partial transcript ngay khi đang thu, không chờ Stop hay
 transcript hoàn tất. Ngay cả khi chọn auto và ASR chưa phát tag, app có thể
@@ -19,23 +19,21 @@ khởi động sớm hơn với câu ngắn.
 
 Video upload/URL cũng chạy ASR và dịch song song, trả các cập nhật bản dịch
 trong cùng luồng tiến độ. Clip ngắn được ASR xử lý nhanh có thể chép lời
-xong trước khi CPU kịp trả bản dịch đầu tiên. Đây là hai worker chạy đồng
+xong trước khi worker dịch kịp trả bản dịch đầu tiên. Đây là hai worker chạy đồng
 thời, không bảo đảm bản dịch xuất hiện đúng cùng mili giây với mỗi từ.
-Lượt kiểm tra mới có 43 test API/unit/live đạt, sáu test GPU/fixture riêng
-được báo skip (`results/live-translation-tests.log`). Test thật kiểm tra
-rõ bản dịch tới **trước khi gửi Stop**. Chrome cũng đã xác minh điều này
-(`results/browser-live-parallel.png`); lượt cold với auto mất khoảng 14.2 s
-từ click Start đến bản dịch đầu, bao gồm nạp model/nhận diện nguồn. Đây
-không phải cam kết latency 0.75 s; model dịch CPU có thể chậm khi câu dài
-hoặc nhiều phiên. Chọn nguồn sẵn giúp tránh chờ nhận diện auto.
+Test thật kiểm tra rõ bản dịch tới **trước khi gửi Stop**. Chrome cũng đã
+xác minh điều này (`results/browser-live-parallel.png`). Số đo tải mới nằm
+ở phần benchmark bên dưới; không coi interval 0.75 s là cam kết latency.
+Chọn nguồn sẵn giúp tránh chờ nhận diện auto. Model dịch CPU có thể chậm
+khi câu dài hoặc nhiều phiên; có thể chọn GPU FP16 khi còn đủ VRAM.
 
 ```text
 Microphone / tab → AudioWorklet PCM → WebSocket → resample liên tục
   → features có overlap → encoder cache + RNN-T hypothesis → bản gốc
                                                         ↓ khi bật dịch
-                                         worker CPU NLLB → bản dịch
+                                  worker NLLB (GPU/CPU) → bản dịch
 
-Upload / URL file → FFmpeg mono 16 kHz → cùng scheduler và model ASR
+Upload / URL file / YouTube → FFmpeg mono 16 kHz → cùng scheduler và model ASR
                                       → transcript → tải .txt / tùy chọn dịch
 ```
 
@@ -62,19 +60,24 @@ bản dịch cuối tối đa 30 giây rồi đóng phiên.
 1. Chọn **Tự phát hiện** (mặc định), hoặc chỉ định ngôn ngữ nói. Nếu muốn
    bản dịch, tích **Bật dịch** và chọn đích; mặc định là English.
 2. Trong mục **Tạo transcript cho video / audio**, chọn file hoặc dán
-   **URL HTTP(S) trỏ trực tiếp tới MP4/audio**.
+   **link YouTube công khai hoặc URL HTTP(S) tới MP4/audio**.
 3. Nhấn **Tạo transcript**. App hiện tiến độ tách âm thanh và nhận dạng,
    ngôn ngữ model nhận ra, rồi trả bản chép lời đầy đủ.
 4. Nhấn **Tải transcript .txt**; nếu bật dịch, có thêm bản dịch và nút tải
    bản dịch. Có thể nhấn **Hủy xử lý** để ngắt tác vụ.
 
 Hỗ trợ các container phổ biến như MP4/M4A, WebM/MKV, AVI, MP3, WAV, FLAC,
-OGG/AAC qua FFmpeg. Video phải có audio track. URL phải là file công khai,
-không cần đăng nhập; không phải link trang xem YouTube/Facebook, playlist
-HLS/DASH hoặc địa chỉ localhost/mạng nội bộ. Redirect cũng được kiểm tra.
-Chưa hỗ trợ tải video từ các nền tảng hoặc nội dung DRM.
+OGG/AAC qua FFmpeg. Video phải có audio track. Hỗ trợ link một video
+YouTube (`watch`, `youtu.be`, `shorts`, `embed`) và URL file công khai.
+Không hỗ trợ trang Facebook/nền tảng khác, playlist, livestream đang phát,
+nội dung yêu cầu đăng nhập hoặc DRM. Link có `t=131s` vẫn xử lý **toàn bộ
+video**, không cắt từ giây 131. Bộ lấy link yt-dlp ưu tiên lấy audio, tôn trọng
+thời điểm CDN cho phép tải (có thể chờ khoảng 15 giây), tải theo byte range
+để tránh giới hạn tốc độ tải nguyên file. Không tự đọc cookie trình duyệt.
+Nếu YouTube chặn IP hoặc thay đổi giao thức, app báo lỗi; vẫn có thể upload.
+Địa chỉ localhost/mạng nội bộ và redirect tới chúng bị từ chối.
 
-Mặc định tối đa **500 MB, 60 phút**, một video đang xử lý mỗi server. Phiên
+Mặc định tối đa **500 MB, 60 phút**, hai video đang xử lý mỗi server. Phiên
 video dùng chung giới hạn `STT_MAX_SESSIONS` với live. Các phiên live khác
 vẫn dùng scheduler chung. File gốc/audio tạm được xóa khi hoàn tất, lỗi hoặc
 hủy; transcript `.txt` được tạo trong browser, không lưu vào database.
@@ -98,11 +101,17 @@ thúc, nhưng bản gốc vẫn được trả. Chưa bảo đảm dịch đúng
 nhiều ngôn ngữ; có thể chọn nguồn thủ công để xử lý một ngôn ngữ chính.
 
 Chia sẻ tab: dùng Chrome/Edge, chọn một tab đang phát audio và bật **Share
-tab audio** trong hộp chọn. Trình duyệt phải cấp audio track. Không có
-chức năng tải video YouTube. Microphone/AudioWorklet cần localhost hoặc HTTPS.
+tab audio** trong hộp chọn. Trình duyệt phải cấp audio track. Dán link YouTube
+ở mục xử lý video không cần chia sẻ tab. Microphone/AudioWorklet cần localhost hoặc HTTPS.
 Quyền microphone vật lý và lựa chọn tab cần kiểm tra trên trình duyệt của bạn.
 
 Để cài từ đầu trong Ubuntu Python 3.12:
+
+YouTube cần yt-dlp kèm EJS trong `requirements.txt` và runtime JavaScript.
+Cài [Deno >=2.3](https://docs.deno.com/runtime/getting_started/installation/)
+vào `~/.deno/bin/deno`, hoặc đặt `STT_YTDLP_JS_RUNTIME=node:/path/to/node`
+với Node >=22 trong cùng Ubuntu. Xem [hướng dẫn EJS chính thức](https://github.com/yt-dlp/yt-dlp/wiki/EJS).
+Máy hiện tại đã cài Deno 2.9.8 và yt-dlp 2026.11.23 trong môi trường đa ngôn ngữ.
 
 ```bash
 sudo apt-get update
@@ -122,7 +131,9 @@ NeMo **3.0.0** bổ sung model RNNT có language prompt; model mới không dùn
 Lần đầu tải weights cần Internet; sau khi cache đầy đủ, ASR và dịch chạy
 cục bộ, không gửi audio hoặc transcript tới dịch vụ dịch bên ngoài.
 NLLB chỉ nạp khi thực sự cần dịch giữa hai ngôn ngữ khác nhau, một lần mỗi
-server. Model dịch chạy CPU để dành VRAM và hàng đợi GPU cho ASR.
+server. Mặc định `auto` chọn CUDA nếu lúc nạp còn ít nhất 3 GiB VRAM trống,
+nếu không dùng CPU. `STT_TRANSLATION_DEVICE=cuda` dùng FP16; `cpu` dùng FP32.
+Hai model có worker riêng và dùng chung tài nguyên GPU khi chọn CUDA.
 
 ## Cấu hình
 
@@ -135,11 +146,13 @@ không dùng nhiều Uvicorn workers vì sẽ nhân bản model.
 | `STT_DEVICE` | `auto` | CUDA nếu có, hoặc CPU |
 | `STT_LOOKAHEAD` | `3` với model mới | Right context; checkpoint được train với 0/3/6/13 |
 | `STT_CPU_THREADS` | `4` | Số thread PyTorch CPU |
-| `STT_MAX_SESSIONS` | `4` | Giới hạn phiên độc lập |
+| `STT_MAX_SESSIONS` | `8` | Tổng phiên live + media; cấu hình thận trọng sau đo tải |
+| `STT_MAX_MEDIA_JOBS` | `2` | Số video đang tải/giải mã/ASR/dịch cùng lúc, tính trong tổng phiên |
 | `STT_BATCHING` | `1` | `0`: baseline tuần tự, `1`: batching thật |
 | `STT_MAX_BATCH_SIZE` | `4` | Số phiên tối đa trong lượt scheduler |
 | `STT_MAX_WAIT_MS` | `30` | Deadline gom batch; không phải tổng latency |
 | `STT_TRANSLATION_MODEL` | `facebook/nllb-200-distilled-600M` | Model dịch |
+| `STT_TRANSLATION_DEVICE` | `auto` | CUDA FP16 khi còn >=3 GiB VRAM trống lúc nạp; hoặc CPU FP32. Có thể ép `cpu`/`cuda` |
 | `STT_TRANSLATION_INTERVAL` | `0.75` | Khoảng cách tối thiểu giữa các lượt dịch mỗi phiên (s), chưa gồm thời gian suy luận |
 | `STT_MAX_FRAME_SECONDS` | `0.5` | Giới hạn gói PCM |
 | `STT_IDLE_TIMEOUT` | `120` | Ngắt phiên không gửi dữ liệu (s) |
@@ -149,6 +162,7 @@ không dùng nhiều Uvicorn workers vì sẽ nhân bản model.
 | `STT_DOWNLOAD_TIMEOUT` | `180` | Timeout toàn bộ lượt tải URL (s) |
 | `STT_DECODE_TIMEOUT` | `300` | Timeout FFmpeg (s) |
 | `STT_FFMPEG` | `ffmpeg` | Đường dẫn executable nếu không nằm trong PATH |
+| `STT_YTDLP_JS_RUNTIME` | `deno:~/.deno/bin/deno` (đường dẫn mở rộng) | JavaScript runtime cho yt-dlp; có thể dùng `node:/path/to/node` >=22 |
 | `STT_LANGID_MIN_CHARS` | `40` | Số chữ cái tối thiểu cho text-language fallback |
 | `STT_LANGID_MIN_PROB` | `0.95` | Ngưỡng score nội bộ của langid |
 
@@ -180,7 +194,7 @@ không nhận kết quả trong năm giây bị ngắt. Không âm thầm bỏ a
 ngắt kết nối, hủy việc trong queue và xóa tham chiếu phiên; PyTorch có thể
 giữ reserved memory để tái sử dụng.
 
-Dịch dùng worker CPU riêng. Mỗi phiên chỉ giữ snapshot mới nhất và một
+Dịch dùng worker riêng. Mỗi phiên chỉ giữ snapshot mới nhất và một
 lượt dịch đang chờ; partial dồn lại được gộp. Những câu đã dịch không đổi
 được tái sử dụng, phần đuôi đang nói được dịch lại. Mỗi input chia thành
 đoạn tối đa 300 ký tự và kiểm tra giới hạn 512 tokens. Chuyển đích hoặc tắt
@@ -198,7 +212,7 @@ lặng, diarization, dịch giọng nói đầu ra, database, authentication ho�
 | `asr.py` | Nạp NeMo, resample/features, cache, language prompt, inference/batching |
 | `app.py` | FastAPI, WebSocket, phiên, giao thức tùy chọn dịch |
 | `scheduler.py` | Queue có giới hạn, FIFO, deadline, backpressure |
-| `translation.py` | Locale/language-ID, NLLB CPU và coalescing/revision bản dịch |
+| `translation.py` | Locale/language-ID, NLLB GPU/CPU và coalescing/revision bản dịch |
 | `media.py` | Giới hạn upload/download, URL công khai, FFmpeg và nhận dạng file qua scheduler |
 | `static/index.html` | Giao diện, chọn ngôn ngữ, capture controls, hai cột văn bản |
 | `static/worklet.js` | Thu PCM, gộp kênh, flush khi dừng |
@@ -228,6 +242,19 @@ STT_TEST_MEDIA=1 STT_VI_AUDIO=/path/to/vietnamese.wav python -m unittest discove
 
 Kiểm chứng tính năng auto/video ngày 01/12/2026:
 
+- Lượt mới nhất với `STT_TEST_SERVER=1 STT_TEST_TRANSLATION=1 STT_TEST_MEDIA=1`
+  và fixture Việt: **52 test đạt, 5 test GPU nạp model riêng được skip**;
+  log `results/youtube-scale-final-tests.log`. Bao gồm hai video và một phiên
+  live chạy cùng model, giới hạn admission, hủy extractor, thời điểm CDN cho
+  phép tải, ghép byte range và timeout của benchmark. Cấu hình `auto` đã chọn
+  CUDA cho NLLB trên RTX 4060. Chrome kiểm tra lại upload/URL/TXT/hủy/live
+  auto đạt, không JavaScript error. Số đo nhiều user nằm ở bảng bên dưới.
+- Link YouTube người dùng cung cấp (`5MuIMqhT8DM&t=131s`) đã qua pipeline
+  URL → tải audio → FFmpeg → streaming ASR dùng chung → transcript cuối.
+  Xử lý toàn bộ 1158.223 giây, tự nhận `en-US` bằng tag ASR, tạo 14892 ký tự.
+  Kết thúc giải phóng hết phiên, media slot và queue. Chỉ lưu metadata kiểm
+  chứng trong [`benchmarks/2026-12-01-youtube.json`](benchmarks/2026-12-01-youtube.json);
+  không đưa video, audio hoặc nội dung transcript kiểm thử lên GitHub.
 - Model thật tự phát hiện đúng `en-US` với JFK và `vi-VN` với FLEURS; giữ
   cache liên tục. Kết quả: `results/auto-language.json`.
 - Mẫu FLEURS sau khi nén AAC thành MP4 có một lượt ASR không phát tag dù
@@ -301,6 +328,8 @@ STT_BATCHING=1 STT_MAX_SESSIONS=32 python app.py
 python benchmark.py results/jfk.flac --output results/benchmark-multilingual.json
 # Chạy dài hơn:
 python benchmark.py results/jfk.flac --users 1 2 4 --repeat 6 --output results/benchmark-multilingual-long.json
+# Đo cả dịch English → Vietnamese, tách số đo bản dịch và ASR:
+python benchmark.py results/jfk.flac --users 1 2 4 8 --repeat 3 --language en-US --translate --target-language vi-VN --output results/benchmark-translation.json
 ```
 
 Benchmark mặc định không bật dịch và dùng nguồn English. Đổi `STT_BATCHING=0`
@@ -310,6 +339,57 @@ CUDA-event elapsed, `inference_ms` là model wall time; tổng GPU time cộng
 mỗi model call một lần. Queue/processing mean/P95, throughput, RTF, active
 count, memory allocator, lỗi và Jain fairness đều lưu từ số đo thật.
 Không dùng chúng làm word-level latency hoặc benchmark WER.
+
+Kết quả mới ngày 01/12/2026 trên RTX 4060 Laptop 8 GB, model Nemotron
+600M, FP32, batch tối đa 4, audio English JFK lặp lại, gửi đúng tốc độ thật:
+
+| Users | Audio/user | Transcript P95 ms | Audio s/wall s | Peak allocated MiB | Lỗi |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 33 s | 209.1 | 0.99 | 2533.6 | 0 |
+| 2 | 33 s | 228.4 | 1.99 | 2597.5 | 0 |
+| 4 | 33 s | 186.8 | 3.98 | 2662.4 | 0 |
+| 8 | 66 s | 218.3 | 7.98 | 2684.3 | 0 |
+| 16 | 66 s | 300.3 | 15.93 | 2734.5 | 0 |
+| 32 | 66 s | 21853.4 | 20.92 | 2833.0 | 32 kết nối timeout |
+
+Mức 32 quá tải, đã dừng và khởi động lại server sau stress test. Mặc định
+chọn **8 phiên tổng**, trong đó tối đa **2 video**. Có thể thử 16 bằng cấu
+hình trên máy này cho ASR cùng ngôn ngữ, nhưng không suy ra tốc độ dịch hoặc
+audio nhiều ngôn ngữ trộn từ số đo đó. Các phiên khác ngôn ngữ được chia
+nhóm prompt nên hiệu quả batch có thể giảm. Clip lặp lại không đại diện mọi
+độ dài/nội dung; chưa phải cam kết tải production. Lượt đo ngắn ban đầu
+dừng sau 16 do kiểm tra cleanup quá sớm; bộ đo đã sửa để chờ tối đa 5 giây
+sau close handshake, và lượt 66 giây xác nhận 8/16 giải phóng đầy đủ.
+
+`/health` có `active_sessions`, `max_sessions`, `active_media_jobs`,
+`max_media_jobs`, queue và VRAM. Khi đủ chỗ, media trả HTTP 503 kèm
+`Retry-After: 5`; không tạo thêm file tạm hoặc đợi trong hàng đợi vô hạn.
+Để người khác trong LAN truy cập, đặt `STT_HOST=0.0.0.0` trước khi chạy rồi
+dùng IP của máy chủ; môi trường WSL cần cấu hình mạng/firewall tương ứng.
+Khi triển khai qua reverse proxy, bật WebSocket upgrade và tắt response
+buffering cho NDJSON. Giữ một ASR process/GPU; không tăng Uvicorn workers
+trên cùng GPU. Muốn vượt sức một GPU cần thêm GPU/replica, cân bằng kết nối
+WebSocket và giới hạn admission theo từng replica.
+
+Đo **ASR + dịch English → Vietnamese** cùng GPU, audio 33 s/user:
+
+| Users | Transcript P95 ms | Dịch đầu P95 từ Start | Dịch cuối sau hết audio P95 | Peak allocated MiB | Lỗi |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1, cold MT | 298.6 | 8.19 s | 0.80 s | 3725.5 | 0 |
+| 4, warm MT | 185.2 | 1.75 s | 2.67 s | 3827.7 | 0 |
+| 8, warm MT | 283.4 | 2.25 s | 6.62 s | 3852.7 | 0 |
+
+Tất cả client ở ba mức nhận bản dịch trước Stop. Bảng dùng nguồn chọn sẵn
+English; auto cần thêm thời gian nhận diện nguồn. Thời gian dịch đầu tính
+từ Start, gồm cả chờ người dùng nói đủ nội dung; không phải thời gian model
+dịch một câu. Khi dịch trên GPU chung, CUDA-event trong lượt ASR không phải
+tổng compute của cả hai model. CPU FP32 đạt 4 client ở mẫu này nhưng mức
+8 hết thời gian chờ bản dịch cuối; không dùng số tải ASR để khẳng định tải MT.
+Bộ đo đã sửa lỗi bỏ sót `TimeoutError` có chuỗi rỗng, có test hồi quy riêng.
+
+Báo cáo tóm tắt có thể xem trong [`benchmarks/`](benchmarks/README.md), gồm
+cả lượt quá tải và CPU; chỉ bỏ danh sách timing từng update và nội dung
+transcript. Báo cáo chi tiết gốc và log giữ ở `results/` cục bộ.
 
 Các kết quả trước khi nâng cấp dưới đây dùng **FastConformer English 114M,
 NeMo 2.5.3**, không đại diện model đa ngôn ngữ 600M hoặc khi bật dịch:

@@ -82,6 +82,32 @@ class MediaAPITests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("fellow americans", result["text"].lower())
         await self.assert_clean()
 
+    async def test_two_videos_and_live_session_share_model(self):
+        from asr import load_audio, SAMPLE_RATE
+        from benchmark import open_session, stream_audio
+
+        async def upload():
+            return await self.messages({"language": "en-US"}, self.video)
+
+        socket, session_id = await open_session("http://127.0.0.1:8000")
+        audio, _ = load_audio(Path("results/jfk.flac"))
+        live = asyncio.create_task(stream_audio(socket, session_id, audio, SAMPLE_RATE * 80 // 1000, time.perf_counter(), 30))
+        uploads = [asyncio.create_task(upload()) for _ in range(2)]
+        peak = 0
+        while not all(task.done() for task in uploads):
+            health = (await self.client.get("/health")).json()
+            peak = max(peak, health["active_sessions"])
+            await asyncio.sleep(.05)
+        results = await asyncio.gather(*uploads)
+        original = await live
+        self.assertGreaterEqual(peak, 3)
+        for messages in results:
+            self.assertEqual(messages[-1]["type"], "result", messages)
+            self.assertIn("fellow americans", messages[-1]["text"].lower())
+        self.assertIsNone(original["error"], original)
+        self.assertIn("fellow americans", original["final_text"].lower())
+        await self.assert_clean()
+
     async def test_no_audio_and_private_url_fail_without_leaking_session(self):
         messages = await self.messages({}, self.silent)
         self.assertEqual(messages[-1]["type"], "error")

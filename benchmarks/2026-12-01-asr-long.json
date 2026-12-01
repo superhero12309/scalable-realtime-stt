@@ -1,0 +1,919 @@
+{
+  "measured_at": "2026-12-01T17:17:02.913128+07:00",
+  "audio": "results/jfk.flac",
+  "repeat": 6,
+  "frame_ms": 80,
+  "language": "en-US",
+  "translate": false,
+  "target_language": "vi-VN",
+  "server_config": {
+    "ready": true,
+    "active_sessions": 0,
+    "max_sessions": 32,
+    "active_media_jobs": 0,
+    "max_media_jobs": 2,
+    "model": "nvidia/nemotron-3.5-asr-streaming-0.6b",
+    "device": "cuda",
+    "batching": true,
+    "max_batch_size": 4,
+    "max_wait_ms": 30.0,
+    "pending_jobs": 0,
+    "rejected_jobs": 0,
+    "rejected_sessions": 0,
+    "metrics": {
+      "model_calls": 416,
+      "model_items": 1664,
+      "max_model_batch": 4,
+      "batch_histogram": {
+        "4": 416
+      },
+      "gpu_time_ms": 17023.354837417603,
+      "processed_audio_s": 527.999999999993,
+      "decoder_cuda_graphs": "full_graph",
+      "allocated_mib": 2561.326171875,
+      "reserved_mib": 2902.0,
+      "peak_allocated_mib": 2734.54345703125,
+      "peak_reserved_mib": 2902.0,
+      "total_gpu_mib": 8187.5
+    },
+    "environment": {
+      "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+      "python": "3.12.3",
+      "torch": "2.7.1+cu128",
+      "torchaudio": "2.7.1+cu128",
+      "nemo_toolkit": "3.0.0",
+      "numpy": "1.26.4",
+      "scipy": "1.15.3",
+      "soundfile": "0.13.1",
+      "cuda-python": "12.8.0",
+      "torch_cuda": "12.8",
+      "cuda_available": true,
+      "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+      "gpu_total_mib": 8187.5
+    }
+  },
+  "levels": [
+    {
+      "users": 8,
+      "active_users_at_start": 8,
+      "audio_per_user_s": 66.0,
+      "wall_s": 66.16106436500002,
+      "processed_audio_s": 528.0,
+      "throughput_audio_s_per_wall_s": 7.980524573896036,
+      "wall_rtf": 0.12530504614583338,
+      "gpu_compute_rtf": 0.036630365949688534,
+      "inference_ms": {
+        "mean": 50.2201352053145,
+        "p95": 61.68065800000022
+      },
+      "gpu_ms": {
+        "mean": 46.716988457573784,
+        "p95": 56.957984924316406
+      },
+      "chunk_latency_ms": {
+        "mean": 90.1950924607498,
+        "p95": 140.16853025000842
+      },
+      "queue_wait_ms": {
+        "mean": 30.583274830315467,
+        "p95": 73.26239050001959
+      },
+      "transcript_latency_ms": {
+        "mean": 167.02731958696305,
+        "p95": 218.26929050002164
+      },
+      "jain_fairness": 0.9999998351134977,
+      "overloaded_sessions": 0,
+      "errors": [],
+      "first_translation_s": {
+        "mean": null,
+        "p95": null
+      },
+      "clients_translated_before_stop": 0,
+      "dropped_audio_chunks": 0,
+      "unprocessed_audio_s": 0,
+      "max_send_lateness_ms": 10.66710800000692,
+      "server_after": {
+        "ready": true,
+        "active_sessions": 0,
+        "max_sessions": 32,
+        "active_media_jobs": 0,
+        "max_media_jobs": 2,
+        "model": "nvidia/nemotron-3.5-asr-streaming-0.6b",
+        "device": "cuda",
+        "batching": true,
+        "max_batch_size": 4,
+        "max_wait_ms": 30.0,
+        "pending_jobs": 0,
+        "rejected_jobs": 0,
+        "rejected_sessions": 0,
+        "metrics": {
+          "model_calls": 414,
+          "model_items": 1656,
+          "max_model_batch": 4,
+          "batch_histogram": {
+            "4": 414
+          },
+          "gpu_time_ms": 19340.833221435547,
+          "processed_audio_s": 527.9999999999926,
+          "decoder_cuda_graphs": "full_graph",
+          "allocated_mib": 2567.3759765625,
+          "reserved_mib": 2902.0,
+          "peak_allocated_mib": 2684.28173828125,
+          "peak_reserved_mib": 2902.0,
+          "total_gpu_mib": 8187.5
+        },
+        "environment": {
+          "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+          "python": "3.12.3",
+          "torch": "2.7.1+cu128",
+          "torchaudio": "2.7.1+cu128",
+          "nemo_toolkit": "3.0.0",
+          "numpy": "1.26.4",
+          "scipy": "1.15.3",
+          "soundfile": "0.13.1",
+          "cuda-python": "12.8.0",
+          "torch_cuda": "12.8",
+          "cuda_available": true,
+          "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "gpu_total_mib": 8187.5
+        }
+      },
+      "clients": [
+        {
+          "session_id": "fbb8035ea1624a5e93969b66ced561f2",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 10.287005999998655,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.16031577900003
+        },
+        {
+          "session_id": "433b0d9ef3174a42afb988a7eedc5983",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 9.433992999959173,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.160657147
+        },
+        {
+          "session_id": "617278da2a534d60a6a96a83d3e2a15b",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 9.372674000019288,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.10649802900002
+        },
+        {
+          "session_id": "9f6c17d110b345bf9415de4a9caed373",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 10.050538000029974,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.10695659499999
+        },
+        {
+          "session_id": "13d31cc01928497280882c42bf030eda",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 9.894137000003411,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.16038747700003
+        },
+        {
+          "session_id": "01609576f7a8495682e71cd462365638",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 9.024968999995053,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.16050849300001
+        },
+        {
+          "session_id": "194d3f15f99a4c009c4dc9fcaac973de",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 10.035162999997738,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.10631733600002
+        },
+        {
+          "session_id": "5ed6ee117b2243aeab9cdf77284ef734",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 10.66710800000692,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.10727387000003
+        }
+      ]
+    },
+    {
+      "users": 16,
+      "active_users_at_start": 16,
+      "audio_per_user_s": 66.0,
+      "wall_s": 66.29475575900005,
+      "processed_audio_s": 1056.0,
+      "throughput_audio_s_per_wall_s": 15.92886176153744,
+      "wall_rtf": 0.06277912477178035,
+      "gpu_compute_rtf": 0.030517113400228096,
+      "inference_ms": {
+        "mean": 41.75676714613683,
+        "p95": 62.81983299993499
+      },
+      "gpu_ms": {
+        "mean": 38.92037651043583,
+        "p95": 60.055198669433594
+      },
+      "chunk_latency_ms": {
+        "mean": 127.52925755193178,
+        "p95": 217.50452544994232
+      },
+      "queue_wait_ms": {
+        "mean": 77.77608365458991,
+        "p95": 173.2842133500867
+      },
+      "transcript_latency_ms": {
+        "mean": 208.00583249668318,
+        "p95": 300.3101869999781
+      },
+      "jain_fairness": 0.9999994370482084,
+      "overloaded_sessions": 0,
+      "errors": [],
+      "first_translation_s": {
+        "mean": null,
+        "p95": null
+      },
+      "clients_translated_before_stop": 0,
+      "dropped_audio_chunks": 0,
+      "unprocessed_audio_s": 0,
+      "max_send_lateness_ms": 17.481940000038776,
+      "server_after": {
+        "ready": true,
+        "active_sessions": 0,
+        "max_sessions": 32,
+        "active_media_jobs": 0,
+        "max_media_jobs": 2,
+        "model": "nvidia/nemotron-3.5-asr-streaming-0.6b",
+        "device": "cuda",
+        "batching": true,
+        "max_batch_size": 4,
+        "max_wait_ms": 30.0,
+        "pending_jobs": 0,
+        "rejected_jobs": 0,
+        "rejected_sessions": 0,
+        "metrics": {
+          "model_calls": 828,
+          "model_items": 3312,
+          "max_model_batch": 4,
+          "batch_histogram": {
+            "4": 828
+          },
+          "gpu_time_ms": 32226.07175064087,
+          "processed_audio_s": 1056.0000000000662,
+          "decoder_cuda_graphs": "full_graph",
+          "allocated_mib": 2561.326171875,
+          "reserved_mib": 2902.0,
+          "peak_allocated_mib": 2734.54345703125,
+          "peak_reserved_mib": 2902.0,
+          "total_gpu_mib": 8187.5
+        },
+        "environment": {
+          "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+          "python": "3.12.3",
+          "torch": "2.7.1+cu128",
+          "torchaudio": "2.7.1+cu128",
+          "nemo_toolkit": "3.0.0",
+          "numpy": "1.26.4",
+          "scipy": "1.15.3",
+          "soundfile": "0.13.1",
+          "cuda-python": "12.8.0",
+          "torch_cuda": "12.8",
+          "cuda_available": true,
+          "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "gpu_total_mib": 8187.5
+        }
+      },
+      "clients": [
+        {
+          "session_id": "2b9b1772a9964fb09c4dec2023eb928d",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 14.408408000008421,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.29414923700006
+        },
+        {
+          "session_id": "9a31cf0d0d454f138df10e448aae83bd",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 17.481940000038776,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.16136989799998
+        },
+        {
+          "session_id": "1f7b2befe55b457cb5dd67345f4a46db",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 12.401021000073342,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.25269299800004
+        },
+        {
+          "session_id": "de1ba3c5cbfa485ba6fa032f7e721276",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 14.952590999996573,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.206173111
+        },
+        {
+          "session_id": "41abd311b16343c5bda34a12ca91e712",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 13.389479000011306,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.20636973800003
+        },
+        {
+          "session_id": "e86bcd90eb7748979f4d976056404444",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 12.785216999986915,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.25233523199995
+        },
+        {
+          "session_id": "733468565966426280a8ac583da63203",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 13.999877000060224,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.20665033700004
+        },
+        {
+          "session_id": "363c89f7d66246e4ac0db028c1bd6a10",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 16.681860000062443,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.16152790199999
+        },
+        {
+          "session_id": "1a0db35eec314078916b1999f4bc06fc",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 12.080019000109132,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.16122708199998
+        },
+        {
+          "session_id": "b8dba09005cc472ab6359de1c1dbceb6",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 12.958185999991656,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.20586459599997
+        },
+        {
+          "session_id": "9bda4b77c67f4d7e9b00ecd26d9abc96",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 14.71942700004547,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.16172787599999
+        },
+        {
+          "session_id": "dfb1c85890184d438af7f8531e259354",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 14.384734999907778,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.29385362899995
+        },
+        {
+          "session_id": "ffaf0b7b5bdf4ed09503262edeef53c4",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 15.724771999998666,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.29399166300004
+        },
+        {
+          "session_id": "35983bc5549141ceb070646cc4e9a413",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 13.68876700007604,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.29429952199996
+        },
+        {
+          "session_id": "2ea35bd05f524b1f826faefd59d8a20d",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 13.542257000040081,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.25305348200004
+        },
+        {
+          "session_id": "79b739deaffc4549a9829b7251165c6f",
+          "error": null,
+          "processed_audio_s": 66.0,
+          "max_send_lateness_ms": 12.707890000001498,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 66.25290948500003
+        }
+      ]
+    },
+    {
+      "users": 32,
+      "active_users_at_start": 32,
+      "audio_per_user_s": 66.0,
+      "wall_s": 67.45568161100005,
+      "processed_audio_s": 1410.88,
+      "throughput_audio_s_per_wall_s": 20.91565849317468,
+      "wall_rtf": 0.04781106941128944,
+      "gpu_compute_rtf": 0.028239765696364428,
+      "inference_ms": {
+        "mean": 38.71868925181072,
+        "p95": 59.6915659999695
+      },
+      "gpu_ms": {
+        "mean": 35.83839511353037,
+        "p95": 55.569950103759766
+      },
+      "chunk_latency_ms": {
+        "mean": 222.70766060031673,
+        "p95": 376.4295354999945
+      },
+      "queue_wait_ms": {
+        "mean": 176.8785141800265,
+        "p95": 323.73948199995084
+      },
+      "transcript_latency_ms": {
+        "mean": 10828.573045115943,
+        "p95": 21853.37958550001
+      },
+      "jain_fairness": 0.9999978496313351,
+      "overloaded_sessions": 32,
+      "errors": [
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+        "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout"
+      ],
+      "first_translation_s": {
+        "mean": null,
+        "p95": null
+      },
+      "clients_translated_before_stop": 0,
+      "dropped_audio_chunks": null,
+      "unprocessed_audio_s": 701.1199999999999,
+      "max_send_lateness_ms": 88.87179800001377,
+      "server_after": {
+        "ready": true,
+        "active_sessions": 32,
+        "max_sessions": 32,
+        "active_media_jobs": 0,
+        "max_media_jobs": 2,
+        "model": "nvidia/nemotron-3.5-asr-streaming-0.6b",
+        "device": "cuda",
+        "batching": true,
+        "max_batch_size": 4,
+        "max_wait_ms": 30.0,
+        "pending_jobs": 0,
+        "rejected_jobs": 0,
+        "rejected_sessions": 0,
+        "metrics": {
+          "model_calls": 1112,
+          "model_items": 4448,
+          "max_model_batch": 4,
+          "batch_histogram": {
+            "4": 1112
+          },
+          "gpu_time_ms": 39842.920625686646,
+          "processed_audio_s": 1421.1199999999915,
+          "decoder_cuda_graphs": "full_graph",
+          "allocated_mib": 2758.974609375,
+          "reserved_mib": 3002.0,
+          "peak_allocated_mib": 2833.04638671875,
+          "peak_reserved_mib": 3002.0,
+          "total_gpu_mib": 8187.5
+        },
+        "environment": {
+          "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+          "python": "3.12.3",
+          "torch": "2.7.1+cu128",
+          "torchaudio": "2.7.1+cu128",
+          "nemo_toolkit": "3.0.0",
+          "numpy": "1.26.4",
+          "scipy": "1.15.3",
+          "soundfile": "0.13.1",
+          "cuda-python": "12.8.0",
+          "torch_cuda": "12.8",
+          "cuda_available": true,
+          "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "gpu_total_mib": 8187.5
+        }
+      },
+      "clients": [
+        {
+          "session_id": "dbd312bd1a3a4e29a521ba14d4b6ef0d",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 75.33623300003,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.15198558199995
+        },
+        {
+          "session_id": "da74400f59aa48c59f93eb7e08697196",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 82.21319200004018,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.45555999500004
+        },
+        {
+          "session_id": "9f6d64162c7f40e4937861fa4d98096a",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 88.87179800001377,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.152014065
+        },
+        {
+          "session_id": "0737d1e436924650b7358d767918568c",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 63.454169999999976,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.36633156699997
+        },
+        {
+          "session_id": "5845008954a548f59f0807e4b474f924",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 83.90518200008046,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.19435052699998
+        },
+        {
+          "session_id": "88d50a26947f419283ca07792cb61526",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 64.46845900006792,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.19447011900002
+        },
+        {
+          "session_id": "aa717a30909a45408980b15c85213b47",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 43.39514599996619,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.40668027100003
+        },
+        {
+          "session_id": "fbb73b14f5fd4e54a09727cc9adc8439",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 86.494622000032,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.152033351
+        },
+        {
+          "session_id": "73ce52fcbdc34ef5ab8fe587b808573d",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 79.36971900005574,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.19443294300004
+        },
+        {
+          "session_id": "1fa6848927904dd8b34a090e3d1b5ab8",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 63.99453200003791,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.36661666700002
+        },
+        {
+          "session_id": "cdede8daecbb40a1b68e4403bedc582d",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 82.99551000004612,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.27831213299999
+        },
+        {
+          "session_id": "abbcdd6e49e0437a97112c160aeaab5b",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 66.34040400001595,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.27835709800001
+        },
+        {
+          "session_id": "a221e5d48ee840638d3110211c109e83",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 84.73254600005475,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.151886505
+        },
+        {
+          "session_id": "635e095287ff4fd19cbc8d4328f4973d",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 52.75449300006585,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.23851949300001
+        },
+        {
+          "session_id": "e78316e6bc98471b812d9a9550f5fa57",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 87.26926700001059,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.27817621099996
+        },
+        {
+          "session_id": "78e8d73926f64d3e809453f15e7d9790",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 35.69199100002152,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.45564373599996
+        },
+        {
+          "session_id": "f71150b426fd459eb9c40742a59e597c",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 88.10523700003614,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.45562846799999
+        },
+        {
+          "session_id": "77e0de1caffb4d1a8240384dab43771f",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 31.309360000022934,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.194454597
+        },
+        {
+          "session_id": "6f6a9357355149b7b5179279562d561c",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 67.68094000005931,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.40678927099998
+        },
+        {
+          "session_id": "708e9cf8479f4f5db93e1c2cdb17362f",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 81.20982000002641,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.40676887400002
+        },
+        {
+          "session_id": "b63db786e9bf47d38540802b9482176f",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 65.37240000000111,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.32476789199995
+        },
+        {
+          "session_id": "9f5c653bf6b944d2b56b877c5f34bf75",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 80.01283400005832,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.32478260799996
+        },
+        {
+          "session_id": "d7e1621f889e4e269a00c845fd365450",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 73.18179200001396,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.23846550999997
+        },
+        {
+          "session_id": "9b9abd67522440aca62ecdea401f3d19",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 80.59701500008032,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.36656500100003
+        },
+        {
+          "session_id": "2a59565127ed478784d72a44eb20db2b",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 64.9242620000905,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.23848502299995
+        },
+        {
+          "session_id": "2c6529488a6940c8b771644d3770fe4b",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 67.23919000000933,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.45561001500005
+        },
+        {
+          "session_id": "b61dd95abe31470b9c0bba59cdebd402",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 27.248384000017722,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.32474939899998
+        },
+        {
+          "session_id": "d072c7eaa97b4d2583f901d8a1365a24",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 66.79636100000153,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.32469989200001
+        },
+        {
+          "session_id": "cdd1391a40ad405ea72ad458ad707d1e",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 53.591111000059755,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.40680615600002
+        },
+        {
+          "session_id": "65c272fec7424117ac29aaa659bf249e",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 85.7185820000268,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.36653149699998
+        },
+        {
+          "session_id": "944227557be549af8b57268c8b5b9310",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 75.88226000007126,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.23841824199997
+        },
+        {
+          "session_id": "9a2ddbd483d047b0a75883c7e374b425",
+          "error": "received 1011 (internal error) keepalive ping timeout; then sent 1011 (internal error) keepalive ping timeout",
+          "processed_audio_s": 44.09,
+          "max_send_lateness_ms": 65.86466099997779,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 67.27833888500004
+        }
+      ]
+    }
+  ],
+  "stopped_reason": "Session errors or incomplete cleanup; inspect raw JSON before increasing load.",
+  "translation_device": "disabled"
+}

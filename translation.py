@@ -90,9 +90,12 @@ def split_text(text: str, max_chars: int = 300) -> list[str]:
 
 
 class Translator:
-    """Load NLLB once on CPU; translation never queues work on the ASR worker."""
+    """Load NLLB once; translation uses its own worker, separately from ASR."""
 
     def __init__(self) -> None:
+        self.device = os.getenv("STT_TRANSLATION_DEVICE", "auto")
+        if self.device not in {"auto", "cpu", "cuda"}:
+            raise ValueError("STT_TRANSLATION_DEVICE must be auto, cpu or cuda.")
         self.worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="translation")
         self.model = None
         self.tokenizer = None
@@ -106,10 +109,14 @@ class Translator:
         from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 
         if self.model is None:
+            if self.device == "auto":
+                # Leave room for generation, ASR caches and other GPU allocations.
+                self.device = "cuda" if torch.cuda.is_available() and torch.cuda.mem_get_info()[0] >= 3 * 1024**3 else "cpu"
+            dtype = torch.float16 if self.device == "cuda" else torch.float32
             self.tokenizer = AutoTokenizer.from_pretrained(self.checkpoint)
-            self.model = AutoModelForSeq2SeqLM.from_pretrained(self.checkpoint).eval().to("cpu")
+            self.model = AutoModelForSeq2SeqLM.from_pretrained(self.checkpoint, torch_dtype=dtype).eval().to(self.device)
         self.tokenizer.src_lang = LANGUAGES[source][1]
-        inputs = self.tokenizer(text, return_tensors="pt", truncation=False)
+        inputs = self.tokenizer(text, return_tensors="pt", truncation=False).to(self.device)
         if inputs.input_ids.shape[-1] > 512:
             raise ValueError("Translation segment exceeds the model's 512-token limit.")
         with torch.inference_mode():
@@ -209,7 +216,7 @@ class TranslationSession:
                             await self.send({"type": "translation", "text": " ".join([value for _, value in translated] + [value]),
                                              "source_language": self.source, "target_language": target})
                     translated.append((segment, value))
-                # New ASR partials may arrive during CPU inference. Cache the
+                # New ASR partials may arrive during inference. Cache the
                 # matching prefix, but never publish a stale language/config.
                 if generation == self.generation:
                     self.cache = translated

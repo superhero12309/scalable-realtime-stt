@@ -30,7 +30,8 @@ from media import (BODY_LIMIT_MESSAGE, MAX_MEDIA_BYTES, MAX_MEDIA_SECONDS, Media
 ROOT = Path(__file__).resolve().parent
 MAX_FRAME_SECONDS = float(os.getenv("STT_MAX_FRAME_SECONDS", "0.5"))
 IDLE_TIMEOUT = float(os.getenv("STT_IDLE_TIMEOUT", "120"))
-MAX_SESSIONS = int(os.getenv("STT_MAX_SESSIONS", "4"))
+MAX_SESSIONS = int(os.getenv("STT_MAX_SESSIONS", "8"))
+MAX_MEDIA_JOBS = int(os.getenv("STT_MAX_MEDIA_JOBS", "2"))
 BATCHING = os.getenv("STT_BATCHING", "1") == "1"
 MAX_BATCH_SIZE = int(os.getenv("STT_MAX_BATCH_SIZE", "4"))
 MAX_WAIT_MS = float(os.getenv("STT_MAX_WAIT_MS", "30"))
@@ -39,14 +40,14 @@ MAX_WAIT_MS = float(os.getenv("STT_MAX_WAIT_MS", "30"))
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Load once, and run all model operations on a dedicated GPU worker thread."""
-    if MAX_SESSIONS < 1 or MAX_FRAME_SECONDS <= 0 or IDLE_TIMEOUT <= 0:
+    if MAX_SESSIONS < 1 or MAX_MEDIA_JOBS < 1 or MAX_FRAME_SECONDS <= 0 or IDLE_TIMEOUT <= 0:
         raise ValueError("Session, frame and timeout limits must be positive.")
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="asr")
     app.state.worker = worker
     app.state.active = set()
     app.state.rejected_sessions = 0
     app.state.translator = Translator()
-    app.state.media_job = None
+    app.state.media_jobs = set()
     try:
         app.state.engine = await asyncio.get_running_loop().run_in_executor(
             worker,
@@ -85,6 +86,9 @@ def index() -> FileResponse:
 @app.get("/health")
 def health() -> dict:
     return {"ready": True, "active_sessions": len(app.state.active), "max_sessions": MAX_SESSIONS,
+            "active_media_jobs": len(app.state.media_jobs), "max_media_jobs": MAX_MEDIA_JOBS,
+            "translation_device": app.state.translator.device,
+            "translation_loaded": app.state.translator.model is not None,
             "model": app.state.engine.checkpoint, "device": str(app.state.engine.device),
             "batching": BATCHING, "max_batch_size": app.state.scheduler.max_batch_size,
             "max_wait_ms": app.state.scheduler.max_wait_ms,
@@ -115,10 +119,11 @@ def languages() -> dict:
 @app.post("/media/transcribe")
 async def transcribe_media(request: Request) -> StreamingResponse:
     """Accept one upload or public media URL, streaming progress and final text."""
-    if app.state.media_job is not None or len(app.state.active) >= MAX_SESSIONS:
-        raise HTTPException(status_code=503, detail="Server đang bận. Chỉ xử lý một video mỗi lần; hãy thử lại sau.")
+    if len(app.state.media_jobs) >= MAX_MEDIA_JOBS or len(app.state.active) >= MAX_SESSIONS:
+        app.state.rejected_sessions += 1
+        raise HTTPException(status_code=503, detail="Server đã đủ phiên xử lý. Hãy thử lại sau.", headers={"Retry-After": "5"})
     session_id = "media-" + uuid.uuid4().hex
-    app.state.media_job = session_id
+    app.state.media_jobs.add(session_id)
     app.state.active.add(session_id)
     directory = None
     form = None
@@ -126,8 +131,7 @@ async def transcribe_media(request: Request) -> StreamingResponse:
     async def cleanup() -> None:
         app.state.scheduler.cancel(session_id)
         app.state.active.discard(session_id)
-        if app.state.media_job == session_id:
-            app.state.media_job = None
+        app.state.media_jobs.discard(session_id)
         if directory is not None:
             await asyncio.to_thread(directory.cleanup)
 

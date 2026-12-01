@@ -1,0 +1,18 @@
+{
+  "source_url": "https://www.youtube.com/watch?v=5MuIMqhT8DM&t=131s",
+  "title": "Sleep Is Your Superpower | Matt Walker | TED",
+  "processed_entire_video": true,
+  "duration_seconds": 1158.2229375,
+  "source_language": "en-US",
+  "language_detection": "asr_tag",
+  "transcript_characters": 14892,
+  "elapsed_s": 342.4559339109999,
+  "translation_enabled": false,
+  "model": "nvidia/nemotron-3.5-asr-streaming-0.6b",
+  "cleanup": {
+    "active_sessions": 0,
+    "active_media_jobs": 0,
+    "pending_jobs": 0
+  },
+  "note": "Full URL -> audio download -> FFmpeg -> shared streaming ASR -> final transcript verified. Media and transcript text are kept locally, not committed."
+}

@@ -1,0 +1,812 @@
+{
+  "measured_at": "2026-12-01T17:13:08.074498+07:00",
+  "audio": "results/jfk.flac",
+  "repeat": 3,
+  "frame_ms": 80,
+  "language": "en-US",
+  "translate": false,
+  "target_language": "vi-VN",
+  "server_config": {
+    "ready": true,
+    "active_sessions": 0,
+    "max_sessions": 32,
+    "active_media_jobs": 0,
+    "max_media_jobs": 2,
+    "model": "nvidia/nemotron-3.5-asr-streaming-0.6b",
+    "device": "cuda",
+    "batching": true,
+    "max_batch_size": 4,
+    "max_wait_ms": 30.0,
+    "pending_jobs": 0,
+    "rejected_jobs": 0,
+    "rejected_sessions": 0,
+    "metrics": {
+      "model_calls": 0,
+      "model_items": 0,
+      "max_model_batch": 0,
+      "batch_histogram": {},
+      "gpu_time_ms": 0.0,
+      "processed_audio_s": 0.0,
+      "decoder_cuda_graphs": "full_graph",
+      "allocated_mib": 2476.07763671875,
+      "reserved_mib": 4948.0,
+      "peak_allocated_mib": 4937.8984375,
+      "peak_reserved_mib": 4948.0,
+      "total_gpu_mib": 8187.5
+    },
+    "environment": {
+      "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+      "python": "3.12.3",
+      "torch": "2.7.1+cu128",
+      "torchaudio": "2.7.1+cu128",
+      "nemo_toolkit": "3.0.0",
+      "numpy": "1.26.4",
+      "scipy": "1.15.3",
+      "soundfile": "0.13.1",
+      "cuda-python": "12.8.0",
+      "torch_cuda": "12.8",
+      "cuda_available": true,
+      "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+      "gpu_total_mib": 8187.5
+    }
+  },
+  "levels": [
+    {
+      "users": 1,
+      "active_users_at_start": 1,
+      "audio_per_user_s": 33.0,
+      "wall_s": 33.24963867400001,
+      "processed_audio_s": 33.0,
+      "throughput_audio_s_per_wall_s": 0.9924919883657196,
+      "wall_rtf": 1.0075648083030306,
+      "gpu_compute_rtf": 0.21720684843352348,
+      "inference_ms": {
+        "mean": 73.92724745192243,
+        "p95": 90.45559199999076
+      },
+      "gpu_ms": {
+        "mean": 68.92140382986803,
+        "p95": 84.26376228332519
+      },
+      "chunk_latency_ms": {
+        "mean": 113.68516013461871,
+        "p95": 132.6617023499935
+      },
+      "queue_wait_ms": {
+        "mean": 31.739297134615406,
+        "p95": 32.93607389999096
+      },
+      "transcript_latency_ms": {
+        "mean": 188.81215979808061,
+        "p95": 209.13344119999397
+      },
+      "jain_fairness": 1.0,
+      "overloaded_sessions": 0,
+      "errors": [],
+      "first_translation_s": {
+        "mean": null,
+        "p95": null
+      },
+      "clients_translated_before_stop": 0,
+      "dropped_audio_chunks": 0,
+      "unprocessed_audio_s": 0,
+      "max_send_lateness_ms": 11.82878000000187,
+      "server_after": {
+        "ready": true,
+        "active_sessions": 0,
+        "max_sessions": 32,
+        "active_media_jobs": 0,
+        "max_media_jobs": 2,
+        "model": "nvidia/nemotron-3.5-asr-streaming-0.6b",
+        "device": "cuda",
+        "batching": true,
+        "max_batch_size": 4,
+        "max_wait_ms": 30.0,
+        "pending_jobs": 0,
+        "rejected_jobs": 0,
+        "rejected_sessions": 0,
+        "metrics": {
+          "model_calls": 104,
+          "model_items": 104,
+          "max_model_batch": 1,
+          "batch_histogram": {
+            "1": 104
+          },
+          "gpu_time_ms": 7167.825998306274,
+          "processed_audio_s": 33.00000000000002,
+          "decoder_cuda_graphs": "full_graph",
+          "allocated_mib": 2509.58447265625,
+          "reserved_mib": 2614.0,
+          "peak_allocated_mib": 2533.578125,
+          "peak_reserved_mib": 2614.0,
+          "total_gpu_mib": 8187.5
+        },
+        "environment": {
+          "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+          "python": "3.12.3",
+          "torch": "2.7.1+cu128",
+          "torchaudio": "2.7.1+cu128",
+          "nemo_toolkit": "3.0.0",
+          "numpy": "1.26.4",
+          "scipy": "1.15.3",
+          "soundfile": "0.13.1",
+          "cuda-python": "12.8.0",
+          "torch_cuda": "12.8",
+          "cuda_available": true,
+          "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "gpu_total_mib": 8187.5
+        }
+      },
+      "clients": [
+        {
+          "session_id": "54a3b5bb655e454ba47b5e32d4992a33",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 11.82878000000187,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.249040889000014
+        }
+      ]
+    },
+    {
+      "users": 2,
+      "active_users_at_start": 2,
+      "audio_per_user_s": 33.0,
+      "wall_s": 33.228667994999995,
+      "processed_audio_s": 66.0,
+      "throughput_audio_s_per_wall_s": 1.9862367040993396,
+      "wall_rtf": 0.503464666590909,
+      "gpu_compute_rtf": 0.13047079970619896,
+      "inference_ms": {
+        "mean": 88.52038196153863,
+        "p95": 92.42241100000115
+      },
+      "gpu_ms": {
+        "mean": 82.79877673662625,
+        "p95": 87.24668884277344
+      },
+      "chunk_latency_ms": {
+        "mean": 127.71534126442319,
+        "p95": 136.31014160000205
+      },
+      "queue_wait_ms": {
+        "mean": 31.714449485576232,
+        "p95": 33.07103939999365
+      },
+      "transcript_latency_ms": {
+        "mean": 211.81949321633545,
+        "p95": 228.40001559998058
+      },
+      "jain_fairness": 0.9999999999993657,
+      "overloaded_sessions": 0,
+      "errors": [],
+      "first_translation_s": {
+        "mean": null,
+        "p95": null
+      },
+      "clients_translated_before_stop": 0,
+      "dropped_audio_chunks": 0,
+      "unprocessed_audio_s": 0,
+      "max_send_lateness_ms": 10.797139999993988,
+      "server_after": {
+        "ready": true,
+        "active_sessions": 0,
+        "max_sessions": 32,
+        "active_media_jobs": 0,
+        "max_media_jobs": 2,
+        "model": "nvidia/nemotron-3.5-asr-streaming-0.6b",
+        "device": "cuda",
+        "batching": true,
+        "max_batch_size": 4,
+        "max_wait_ms": 30.0,
+        "pending_jobs": 0,
+        "rejected_jobs": 0,
+        "rejected_sessions": 0,
+        "metrics": {
+          "model_calls": 104,
+          "model_items": 208,
+          "max_model_batch": 2,
+          "batch_histogram": {
+            "2": 104
+          },
+          "gpu_time_ms": 8611.07278060913,
+          "processed_audio_s": 66.00000000000001,
+          "decoder_cuda_graphs": "full_graph",
+          "allocated_mib": 2540.98291015625,
+          "reserved_mib": 2706.0,
+          "peak_allocated_mib": 2597.541015625,
+          "peak_reserved_mib": 2708.0,
+          "total_gpu_mib": 8187.5
+        },
+        "environment": {
+          "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+          "python": "3.12.3",
+          "torch": "2.7.1+cu128",
+          "torchaudio": "2.7.1+cu128",
+          "nemo_toolkit": "3.0.0",
+          "numpy": "1.26.4",
+          "scipy": "1.15.3",
+          "soundfile": "0.13.1",
+          "cuda-python": "12.8.0",
+          "torch_cuda": "12.8",
+          "cuda_available": true,
+          "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "gpu_total_mib": 8187.5
+        }
+      },
+      "clients": [
+        {
+          "session_id": "69ab2c8a09654b1c9644108efbbddd30",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 10.374519999999166,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.22840109499998
+        },
+        {
+          "session_id": "36245401059146faa38b80e5e14555f3",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 10.797139999993988,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.228454027
+        }
+      ]
+    },
+    {
+      "users": 4,
+      "active_users_at_start": 4,
+      "audio_per_user_s": 33.0,
+      "wall_s": 33.16704898200001,
+      "processed_audio_s": 132.0,
+      "throughput_audio_s_per_wall_s": 3.979853621334757,
+      "wall_rtf": 0.2512655225909092,
+      "gpu_compute_rtf": 0.06518464024861653,
+      "inference_ms": {
+        "mean": 87.95557809615208,
+        "p95": 93.1008069999848
+      },
+      "gpu_ms": {
+        "mean": 82.73435108478253,
+        "p95": 86.90937805175781
+      },
+      "chunk_latency_ms": {
+        "mean": 99.04529261057925,
+        "p95": 108.0592567500247
+      },
+      "queue_wait_ms": {
+        "mean": 0.37209401442196166,
+        "p95": 1.0432134999973641
+      },
+      "transcript_latency_ms": {
+        "mean": 175.7139759639381,
+        "p95": 186.82576149999264
+      },
+      "jain_fairness": 0.9999999999662313,
+      "overloaded_sessions": 0,
+      "errors": [],
+      "first_translation_s": {
+        "mean": null,
+        "p95": null
+      },
+      "clients_translated_before_stop": 0,
+      "dropped_audio_chunks": 0,
+      "unprocessed_audio_s": 0,
+      "max_send_lateness_ms": 14.011678000002803,
+      "server_after": {
+        "ready": true,
+        "active_sessions": 0,
+        "max_sessions": 32,
+        "active_media_jobs": 0,
+        "max_media_jobs": 2,
+        "model": "nvidia/nemotron-3.5-asr-streaming-0.6b",
+        "device": "cuda",
+        "batching": true,
+        "max_batch_size": 4,
+        "max_wait_ms": 30.0,
+        "pending_jobs": 0,
+        "rejected_jobs": 0,
+        "rejected_sessions": 0,
+        "metrics": {
+          "model_calls": 104,
+          "model_items": 416,
+          "max_model_batch": 4,
+          "batch_histogram": {
+            "4": 104
+          },
+          "gpu_time_ms": 8604.372512817383,
+          "processed_audio_s": 131.99999999999866,
+          "decoder_cuda_graphs": "full_graph",
+          "allocated_mib": 2561.326171875,
+          "reserved_mib": 2826.0,
+          "peak_allocated_mib": 2662.36328125,
+          "peak_reserved_mib": 2840.0,
+          "total_gpu_mib": 8187.5
+        },
+        "environment": {
+          "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+          "python": "3.12.3",
+          "torch": "2.7.1+cu128",
+          "torchaudio": "2.7.1+cu128",
+          "nemo_toolkit": "3.0.0",
+          "numpy": "1.26.4",
+          "scipy": "1.15.3",
+          "soundfile": "0.13.1",
+          "cuda-python": "12.8.0",
+          "torch_cuda": "12.8",
+          "cuda_available": true,
+          "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "gpu_total_mib": 8187.5
+        }
+      },
+      "clients": [
+        {
+          "session_id": "40b27dd89fb3460f9aaa135673eb478d",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 12.897242000008191,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.166128070999974
+        },
+        {
+          "session_id": "6c7b131ac995452c9d3344d9a8814c25",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 13.312294000002112,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.16575277899997
+        },
+        {
+          "session_id": "74f097a6d94044eaadbeaf2a662742a6",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 14.011678000002803,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.16582488399999
+        },
+        {
+          "session_id": "c5e83b22394345b6bf6b615853b98f77",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 13.673388000000841,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.16620579299999
+        }
+      ]
+    },
+    {
+      "users": 8,
+      "active_users_at_start": 8,
+      "audio_per_user_s": 33.0,
+      "wall_s": 33.15680161199998,
+      "processed_audio_s": 264.0,
+      "throughput_audio_s_per_wall_s": 7.962167252720001,
+      "wall_rtf": 0.12559394549999991,
+      "gpu_compute_rtf": 0.03505323079138091,
+      "inference_ms": {
+        "mean": 47.79212874519181,
+        "p95": 61.908355000014126
+      },
+      "gpu_ms": {
+        "mean": 44.49063908136808,
+        "p95": 57.064510345458984
+      },
+      "chunk_latency_ms": {
+        "mean": 85.43964517427918,
+        "p95": 143.2677775500309
+      },
+      "queue_wait_ms": {
+        "mean": 28.908330183895234,
+        "p95": 75.6298395500124
+      },
+      "transcript_latency_ms": {
+        "mean": 162.20934215261812,
+        "p95": 222.84160864997884
+      },
+      "jain_fairness": 0.9999995873429065,
+      "overloaded_sessions": 0,
+      "errors": [],
+      "first_translation_s": {
+        "mean": null,
+        "p95": null
+      },
+      "clients_translated_before_stop": 0,
+      "dropped_audio_chunks": 0,
+      "unprocessed_audio_s": 0,
+      "max_send_lateness_ms": 10.858783999992738,
+      "server_after": {
+        "ready": true,
+        "active_sessions": 0,
+        "max_sessions": 32,
+        "active_media_jobs": 0,
+        "max_media_jobs": 2,
+        "model": "nvidia/nemotron-3.5-asr-streaming-0.6b",
+        "device": "cuda",
+        "batching": true,
+        "max_batch_size": 4,
+        "max_wait_ms": 30.0,
+        "pending_jobs": 0,
+        "rejected_jobs": 0,
+        "rejected_sessions": 0,
+        "metrics": {
+          "model_calls": 208,
+          "model_items": 832,
+          "max_model_batch": 4,
+          "batch_histogram": {
+            "4": 208
+          },
+          "gpu_time_ms": 9254.05292892456,
+          "processed_audio_s": 263.9999999999959,
+          "decoder_cuda_graphs": "full_graph",
+          "allocated_mib": 2567.3759765625,
+          "reserved_mib": 2852.0,
+          "peak_allocated_mib": 2684.28173828125,
+          "peak_reserved_mib": 2852.0,
+          "total_gpu_mib": 8187.5
+        },
+        "environment": {
+          "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+          "python": "3.12.3",
+          "torch": "2.7.1+cu128",
+          "torchaudio": "2.7.1+cu128",
+          "nemo_toolkit": "3.0.0",
+          "numpy": "1.26.4",
+          "scipy": "1.15.3",
+          "soundfile": "0.13.1",
+          "cuda-python": "12.8.0",
+          "torch_cuda": "12.8",
+          "cuda_available": true,
+          "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "gpu_total_mib": 8187.5
+        }
+      },
+      "clients": [
+        {
+          "session_id": "469a31ede36141e09b89d93a568ff533",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 10.495290999983808,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.15617557899998
+        },
+        {
+          "session_id": "4e173d25df8442b19c6b986de7490341",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 10.223574999997709,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.15586215099995
+        },
+        {
+          "session_id": "aebe48278c3842b88cdb68b6efb018e6",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 10.858783999992738,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.15634400399995
+        },
+        {
+          "session_id": "8bcff7aee8984f178bf41352d2218028",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 9.947758999999223,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.11373145799996
+        },
+        {
+          "session_id": "16d92d8caa3c4cd99fc48cdfcb5561c8",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 9.995370999945408,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.11337351899999
+        },
+        {
+          "session_id": "bda0478d54524cc2b9b940c52b535640",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 10.03910200000746,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.113310625999986
+        },
+        {
+          "session_id": "27267f0e7ed3417aa497ac0d46c8c0dd",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 10.742225999990751,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.113988405999976
+        },
+        {
+          "session_id": "9149e51971254e32820113f53e8c3670",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 9.685199999978522,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.156294409
+        }
+      ]
+    },
+    {
+      "users": 16,
+      "active_users_at_start": 16,
+      "audio_per_user_s": 33.0,
+      "wall_s": 33.590374021,
+      "processed_audio_s": 528.0,
+      "throughput_audio_s_per_wall_s": 15.71878895036731,
+      "wall_rtf": 0.0636181326155303,
+      "gpu_compute_rtf": 0.03224120234359395,
+      "inference_ms": {
+        "mean": 43.89447380769491,
+        "p95": 67.06355140001676
+      },
+      "gpu_ms": {
+        "mean": 40.92152605148462,
+        "p95": 62.0537145614624
+      },
+      "chunk_latency_ms": {
+        "mean": 132.12999781129966,
+        "p95": 249.42822935001058
+      },
+      "queue_wait_ms": {
+        "mean": 80.24200347475957,
+        "p95": 187.7946992500113
+      },
+      "transcript_latency_ms": {
+        "mean": 218.935371019806,
+        "p95": 343.1074776999609
+      },
+      "jain_fairness": 0.9999949100018439,
+      "overloaded_sessions": 0,
+      "errors": [],
+      "first_translation_s": {
+        "mean": null,
+        "p95": null
+      },
+      "clients_translated_before_stop": 0,
+      "dropped_audio_chunks": 0,
+      "unprocessed_audio_s": 0,
+      "max_send_lateness_ms": 15.322583999932249,
+      "server_after": {
+        "ready": true,
+        "active_sessions": 1,
+        "max_sessions": 32,
+        "active_media_jobs": 0,
+        "max_media_jobs": 2,
+        "model": "nvidia/nemotron-3.5-asr-streaming-0.6b",
+        "device": "cuda",
+        "batching": true,
+        "max_batch_size": 4,
+        "max_wait_ms": 30.0,
+        "pending_jobs": 0,
+        "rejected_jobs": 0,
+        "rejected_sessions": 0,
+        "metrics": {
+          "model_calls": 416,
+          "model_items": 1664,
+          "max_model_batch": 4,
+          "batch_histogram": {
+            "4": 416
+          },
+          "gpu_time_ms": 17023.354837417603,
+          "processed_audio_s": 527.999999999993,
+          "decoder_cuda_graphs": "full_graph",
+          "allocated_mib": 2567.380859375,
+          "reserved_mib": 2902.0,
+          "peak_allocated_mib": 2734.54345703125,
+          "peak_reserved_mib": 2902.0,
+          "total_gpu_mib": 8187.5
+        },
+        "environment": {
+          "platform": "Linux-6.6.87.2-microsoft-standard-WSL2-x86_64-with-glibc2.39",
+          "python": "3.12.3",
+          "torch": "2.7.1+cu128",
+          "torchaudio": "2.7.1+cu128",
+          "nemo_toolkit": "3.0.0",
+          "numpy": "1.26.4",
+          "scipy": "1.15.3",
+          "soundfile": "0.13.1",
+          "cuda-python": "12.8.0",
+          "torch_cuda": "12.8",
+          "cuda_available": true,
+          "gpu": "NVIDIA GeForce RTX 4060 Laptop GPU",
+          "gpu_total_mib": 8187.5
+        }
+      },
+      "clients": [
+        {
+          "session_id": "e094c44f5c154fd1a5c648222657cc0a",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 13.648951999982728,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.464266202999966
+        },
+        {
+          "session_id": "035cff5faaa14744bd1772376b2a750e",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 13.408841999989818,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.46459754299997
+        },
+        {
+          "session_id": "7c5467efecb649dd8b60cf845c49eae4",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 14.462823999963348,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.387702580999985
+        },
+        {
+          "session_id": "9db1bf5be3b34a668339023d67ae84ff",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 13.355989999979556,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.531545822
+        },
+        {
+          "session_id": "e2276263da614b578b3286386803ed8a",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 15.212902999962807,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.58975322499998
+        },
+        {
+          "session_id": "0f99ecdb9f2a4650a6227bb6d6059126",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 15.304727999989609,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.38748699199999
+        },
+        {
+          "session_id": "52769299d2bf44ada4ab203a96463054",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 14.003661999993255,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.53128130099998
+        },
+        {
+          "session_id": "fc0143406dff4686af0989d96486d0af",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 14.315758000009282,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.38717255
+        },
+        {
+          "session_id": "f9b56b26c46944d99acc705209c39209",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 14.91948899996487,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.589908793999996
+        },
+        {
+          "session_id": "5d004a4288f94589b473b197debdd470",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 14.3084729999714,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.53090738999998
+        },
+        {
+          "session_id": "26efa8e555b0498cb64b36c8ec9198ac",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 14.619628999980705,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.38690566599996
+        },
+        {
+          "session_id": "d9d173c8f49c47888263ddf02d66262d",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 14.204416999973546,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.53175925599999
+        },
+        {
+          "session_id": "6736e645faef4aa093aade09fd3e7f73",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 13.956080000014026,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.58958744399996
+        },
+        {
+          "session_id": "1debf9752cf8446f8b59502bb59227ab",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 15.322583999932249,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.46443193699997
+        },
+        {
+          "session_id": "54fb0a3ad9c04f68a2477b2a5afdb781",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 11.876629999960642,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.58971443299998
+        },
+        {
+          "session_id": "910f8c05cbd44ce8836d6c53888170e4",
+          "error": null,
+          "processed_audio_s": 33.0,
+          "max_send_lateness_ms": 15.295203999983187,
+          "translation_updates": 0,
+          "first_translation_s": null,
+          "translation_error": null,
+          "elapsed_s": 33.46388281099996
+        }
+      ]
+    }
+  ],
+  "stopped_reason": "Session errors or incomplete cleanup; inspect raw JSON before increasing load.",
+  "translation_device": "disabled"
+}

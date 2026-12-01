@@ -61,9 +61,9 @@
     <p>Dùng ngôn ngữ nói và tùy chọn dịch ở trên. Chọn “Tự phát hiện” để model nhận diện ngôn ngữ.</p>
     <label for="media-file">Tải file lên</label>
     <input id="media-file" type="file" accept="video/*,audio/*,.mkv,.flac,.m4a">
-    <label for="media-url">Hoặc URL trực tiếp tới MP4/audio</label>
-    <input id="media-url" type="url" placeholder="https://example.com/video.mp4">
-    <p id="media-help" class="hint">Hỗ trợ file media trực tiếp; không dùng link trang YouTube/Facebook hoặc playlist.</p>
+    <label for="media-url">Hoặc link YouTube / URL tới MP4, audio</label>
+    <input id="media-url" type="url" placeholder="https://www.youtube.com/watch?v=… hoặc https://example.com/video.mp4">
+    <p id="media-help" class="hint">Dán link một video YouTube công khai hoặc file media. Xử lý toàn bộ video, kể cả khi link có mốc thời gian.</p>
     <div class="controls"><button id="media-submit" disabled>Tạo transcript</button><button id="media-cancel" disabled>Hủy xử lý</button></div>
     <p id="media-status" role="status" aria-live="polite"></p>
     <progress id="media-progress" max="100" value="0" hidden></progress>
@@ -254,7 +254,7 @@
       languageSelect.value = config.default_source;
       targetSelect.value = config.default_target;
       maxMediaMb = config.media_max_mb || 500;
-      document.querySelector('#media-help').textContent = `Tối đa ${maxMediaMb} MB, ${config.media_max_minutes || 60} phút. Chỉ dùng URL file trực tiếp, không dùng link trang xem video hoặc playlist.`;
+      document.querySelector('#media-help').textContent = `Tối đa ${maxMediaMb} MB, ${config.media_max_minutes || 60} phút. Link một video YouTube công khai hoặc file MP4/audio. Xử lý toàn bộ video; không cắt theo mốc thời gian trong link.`;
       micButton.disabled = tabButton.disabled = false;
       mediaSubmit.disabled = false;
     }).catch(error => { status.textContent = error.message; });
@@ -274,7 +274,7 @@
 
   mediaSubmit.onclick = async () => {
     const file = mediaFile.files[0], url = mediaUrl.value.trim();
-    if (!file && !url) { mediaStatus.textContent = 'Hãy chọn file hoặc nhập URL media trực tiếp.'; return; }
+    if (!file && !url) { mediaStatus.textContent = 'Hãy chọn file hoặc nhập link YouTube / MP4, audio.'; return; }
     if (file && file.size > maxMediaMb * 1024 * 1024) { mediaStatus.textContent = 'File vượt giới hạn dung lượng.'; return; }
     if (url && !mediaUrl.checkValidity()) { mediaUrl.reportValidity(); return; }
     const form = new FormData();
